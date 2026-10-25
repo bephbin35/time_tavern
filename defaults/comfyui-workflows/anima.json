@@ -151,12 +151,12 @@
         },
         "lora_1": {
           "on": true,
-          "lora": "ANIMA\\our_notes_characters.safetensors",
+          "lora": "ANIMA\\millsage_Anima_V2.safetensors",
           "strength": 1
         },
         "lora_2": {
           "on": false,
-          "lora": "ANIMA\\Shiomi_Hotaru_Anima_V1.safetensors",
+          "lora": "ANIMA\\our_notes_characters.safetensors",
           "strength": 1
         },
         "➕ Add Lora": "",

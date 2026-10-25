@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ComfyUI 工作流｜時分居酒屋</title>
+    <link rel="icon" type="image/png" href="/assets/img/icon.png" />
+    <link rel="apple-touch-icon" href="/assets/img/icon.png" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0f1117;
+        --panel: #171a23;
+        --panel-2: #1f2330;
+        --border: #2b3140;
+        --text: #e8eaf0;
+        --muted: #98a0b3;
+        --accent: #6f9dff;
+        --accent-2: #4a7ce8;
+        --danger: #e8697f;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+        font-size: 14px;
+      }
+      header.cf-header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--border);
+        background: var(--panel);
+        position: sticky;
+        top: 0;
+        z-index: 5;
+      }
+      header.cf-header h1 { font-size: 17px; margin: 0; }
+      .cf-back {
+        color: var(--text);
+        text-decoration: none;
+        font-size: 22px;
+        line-height: 1;
+        padding: 2px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .cf-back:hover { border-color: var(--accent); }
+      .cf-status { margin-left: auto; color: var(--muted); font-size: 13px; }
+      main.cf-main {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 18px;
+        display: grid;
+        gap: 16px;
+      }
+      section.cf-card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px 16px;
+      }
+      section.cf-card h2 {
+        font-size: 14px;
+        margin: 0 0 12px;
+        color: var(--muted);
+        font-weight: 600;
+        letter-spacing: .04em;
+      }
+      .cf-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+      .cf-row + .cf-row { margin-top: 10px; }
+      label.cf-field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+      select, input[type="number"], input[type="text"], textarea {
+        background: var(--panel-2);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 10px;
+        font: inherit;
+      }
+      select:focus, input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+      button {
+        background: var(--panel-2);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 14px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--accent); }
+      button.primary { background: var(--accent-2); border-color: var(--accent-2); }
+      button.primary:hover { background: var(--accent); }
+      button.danger { color: var(--danger); }
+      .cf-badge {
+        font-size: 12px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        color: var(--muted);
+      }
+      .cf-badge.customized { color: #ffd27a; border-color: #6b5a2a; }
+      .lora-row {
+        display: grid;
+        grid-template-columns: 28px minmax(0, 1fr) 92px;
+        gap: 10px;
+        align-items: center;
+        padding: 8px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--panel-2);
+      }
+      .lora-row + .lora-row { margin-top: 8px; }
+      .lora-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+      .lora-row .lora-meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
+      .param-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+        gap: 12px;
+      }
+      .cf-empty { color: var(--muted); font-size: 13px; }
+      #testResult { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 12px; }
+      #testResult img {
+        max-width: 100%;
+        width: 320px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+      }
+      .cf-hint { color: var(--muted); font-size: 12px; line-height: 1.7; }
+      textarea#testPrompt { width: 100%; min-height: 74px; resize: vertical; }
+    </style>
+  </head>
+  <body>
+    <header class="cf-header">
+      <a class="cf-back" href="/" aria-label="返回對話">‹</a>
+      <h1>ComfyUI 工作流</h1>
+      <span class="cf-status" id="cfStatus">載入中…</span>
+    </header>
+
+    <main class="cf-main">
+      <section class="cf-card">
+        <h2>使用的工作流</h2>
+        <div class="cf-row">
+          <label class="cf-field">
+            工作流
+            <select id="cfWorkflowSelect"></select>
+          </label>
+          <span class="cf-badge" id="cfSourceBadge">—</span>
+          <button type="button" class="primary" id="cfSaveBtn">儲存</button>
+          <button type="button" class="danger" id="cfResetBtn">還原出廠</button>
+          <button type="button" id="cfReloadBtn">重新載入</button>
+        </div>
+        <p class="cf-hint" id="cfWorkflowHint"></p>
+      </section>
+
+      <section class="cf-card">
+        <h2>LoRA</h2>
+        <div id="cfLoraList"><p class="cf-empty">載入中…</p></div>
+      </section>
+
+      <section class="cf-card">
+        <h2>參數</h2>
+        <div class="param-grid" id="cfParamList"><p class="cf-empty">載入中…</p></div>
+        <p class="cf-hint">這裡的值會直接寫進工作流節點；出圖時「參數來源」若設為「工作流預設」，就會用這裡的設定。</p>
+      </section>
+
+      <section class="cf-card">
+        <h2>測試出圖</h2>
+        <textarea id="cfTestPrompt" placeholder="1girl, solo, long white hair, violet eyes, ...">1girl, solo, long white hair, violet eyes, flower hair ornament, soft sunlight, best quality, amazing quality, masterpiece</textarea>
+        <div class="cf-row">
+          <label class="cf-field">
+            Seed（留空隨機）
+            <input type="number" id="cfTestSeed" placeholder="random" min="0" step="1" />
+          </label>
+          <button type="button" class="primary" id="cfTestBtn">用目前設定出圖</button>
+          <span class="cf-status" id="cfTestState"></span>
+        </div>
+        <div id="cfTestResult"></div>
+      </section>
+    </main>
+
+    <script type="module" src="/comfyui.js"></script>
+  </body>
+</html>

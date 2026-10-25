@@ -4866,6 +4866,44 @@ function getComfyUiParamMode() {
     : "workflow";
 }
 
+function getComfyUiUserWorkflowDir() {
+  return path.join(DATA_DIR, "comfyui-workflows");
+}
+
+function readComfyUiPresetFile(file = "") {
+  if (!file || !fs.existsSync(file)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return parsed && parsed.workflow && typeof parsed.workflow === "object" ? parsed : null;
+  } catch (error) {
+    console.warn(`ComfyUI 工作流讀取失敗（${file}）：${safeText(error?.message) || error}`);
+    return null;
+  }
+}
+
+function resolveComfyUiPresetSource(name = "") {
+  const key = safeText(name).toLowerCase();
+  if (!key) {
+    return null;
+  }
+  const candidates = [
+    { source: "user", file: path.join(getComfyUiUserWorkflowDir(), `${key}.json`) },
+    { source: "bundled", file: path.join(getComfyUiWorkflowDir(), `${key}.json`) }
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate.file)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function clearComfyUiPresetCache() {
+  COMFYUI_WORKFLOW_PRESET_CACHE.clear();
+}
+
 function loadComfyUiWorkflowPreset(name = "") {
   const key = safeText(name).toLowerCase();
   if (!key) {
@@ -4874,27 +4912,251 @@ function loadComfyUiWorkflowPreset(name = "") {
   if (COMFYUI_WORKFLOW_PRESET_CACHE.has(key)) {
     return COMFYUI_WORKFLOW_PRESET_CACHE.get(key);
   }
-  const candidates = [
-    path.isAbsolute(name) ? name : "",
-    path.join(getComfyUiWorkflowDir(), `${key}.json`)
-  ].filter(Boolean);
-  let preset = null;
-  for (const file of candidates) {
-    try {
-      if (!fs.existsSync(file)) {
-        continue;
-      }
-      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (parsed && parsed.workflow && typeof parsed.workflow === "object") {
-        preset = parsed;
-        break;
-      }
-    } catch (error) {
-      console.warn(`ComfyUI 工作流讀取失敗（${file}）：${safeText(error?.message) || error}`);
-    }
-  }
+  const found = resolveComfyUiPresetSource(name);
+  const preset = found
+    ? readComfyUiPresetFile(found.file) || (path.isAbsolute(name) ? readComfyUiPresetFile(name) : null)
+    : (path.isAbsolute(name) ? readComfyUiPresetFile(name) : null);
   COMFYUI_WORKFLOW_PRESET_CACHE.set(key, preset);
   return preset;
+}
+
+function extractComfyUiLoraSlots(workflow = {}) {
+  const slots = [];
+  for (const [nodeId, node] of Object.entries(workflow || {})) {
+    const type = String(node?.class_type || "");
+    const inputs = node?.inputs;
+    if (!inputs || typeof inputs !== "object") {
+      continue;
+    }
+    if (/^Power Lora Loader/i.test(type)) {
+      for (const [key, value] of Object.entries(inputs)) {
+        if (!/^lora_\d+$/u.test(key) || !value || typeof value !== "object" || !("on" in value)) {
+          continue;
+        }
+        slots.push({
+          nodeId,
+          slot: key,
+          kind: "power",
+          on: value.on === true,
+          lora: safeText(value.lora),
+          strength: Number.isFinite(Number(value.strength)) ? Number(value.strength) : 1
+        });
+      }
+      continue;
+    }
+    if (type === "LoraLoader" || type === "LoraLoaderModelOnly") {
+      slots.push({
+        nodeId,
+        slot: "lora_name",
+        kind: "standard",
+        on: true,
+        lora: safeText(inputs.lora_name),
+        strength: Number.isFinite(Number(inputs.strength_model)) ? Number(inputs.strength_model) : 1
+      });
+    }
+  }
+  return slots;
+}
+
+function applyComfyUiLoraSlots(workflow = {}, slots = []) {
+  for (const item of Array.isArray(slots) ? slots : []) {
+    const nodeId = safeText(item?.nodeId);
+    const slot = safeText(item?.slot);
+    const node = workflow?.[nodeId];
+    if (!node || !node.inputs || !slot) {
+      continue;
+    }
+    if (item.kind === "standard" || slot === "lora_name") {
+      if (safeText(item.lora)) {
+        node.inputs.lora_name = safeText(item.lora);
+      }
+      if (Number.isFinite(Number(item.strength))) {
+        node.inputs.strength_model = Number(item.strength);
+        if (node.inputs.strength_clip !== undefined) {
+          node.inputs.strength_clip = Number(item.strength);
+        }
+      }
+      continue;
+    }
+    const current = node.inputs[slot];
+    if (!current || typeof current !== "object") {
+      continue;
+    }
+    if (typeof item.on === "boolean") {
+      current.on = item.on;
+    }
+    if (safeText(item.lora)) {
+      current.lora = safeText(item.lora);
+    }
+    if (Number.isFinite(Number(item.strength))) {
+      current.strength = Number(item.strength);
+    }
+  }
+}
+
+function extractComfyUiParamSlots(preset = {}) {
+  const workflow = preset.workflow || {};
+  const hidden = new Set(["prompt", "prompt_character", "negative_prompt"]);
+  return (Array.isArray(preset.parameters) ? preset.parameters : [])
+    .filter((item) => item && !hidden.has(safeText(item.name)))
+    .map((item) => {
+      const nodeInput = workflow?.[safeText(item.nodeId)]?.inputs?.[safeText(item.inputKey)];
+      return {
+        name: safeText(item.name),
+        label: safeText(item.label) || safeText(item.name),
+        type: safeText(item.type) || "string",
+        nodeId: safeText(item.nodeId),
+        inputKey: safeText(item.inputKey),
+        options: Array.isArray(item.options) ? item.options : null,
+        value: nodeInput !== undefined ? nodeInput : (item.default ?? "")
+      };
+    });
+}
+
+function applyComfyUiParamSlots(workflow = {}, preset = {}, params = []) {
+  const definitions = new Map(
+    (Array.isArray(preset.parameters) ? preset.parameters : []).map((item) => [safeText(item.name), item])
+  );
+  for (const item of Array.isArray(params) ? params : []) {
+    const definition = definitions.get(safeText(item?.name));
+    if (!definition) {
+      continue;
+    }
+    const node = workflow?.[safeText(definition.nodeId)];
+    if (!node || !node.inputs) {
+      continue;
+    }
+    const inputKey = safeText(definition.inputKey);
+    if (!inputKey) {
+      continue;
+    }
+    let value = item.value;
+    if (definition.type === "number") {
+      const numeric = Number(value);
+      if (!Number.isFinite(numeric)) {
+        continue;
+      }
+      value = numeric;
+    } else {
+      value = safeText(value);
+    }
+    node.inputs[inputKey] = value;
+    definition.default = value;
+  }
+}
+
+function buildComfyUiWorkflowEditorPayload(name = "") {
+  const key = safeText(name).toLowerCase() || getComfyUiWorkflowName();
+  if (key === "builtin") {
+    return {
+      name: "builtin",
+      source: "builtin",
+      description: "內建標準 txt2img 工作流，使用 COMFYUI_CHECKPOINT 指定的模型。",
+      nodeCount: 7,
+      loras: [],
+      params: [
+        { name: "width", label: "寬度", type: "number", value: 832 },
+        { name: "height", label: "高度", type: "number", value: 1216 },
+        { name: "steps", label: "步數", type: "number", value: 28 },
+        { name: "cfg", label: "CFG", type: "number", value: 5 }
+      ],
+      availableLoras: []
+    };
+  }
+  const found = resolveComfyUiPresetSource(key);
+  const preset = loadComfyUiWorkflowPreset(key);
+  if (!preset) {
+    return { name: key, source: "missing", error: `找不到工作流 ${key}。`, loras: [], params: [] };
+  }
+  return {
+    name: safeText(preset.name) || key,
+    source: found?.source || "bundled",
+    description: safeText(preset.description),
+    editedAt: safeText(preset.editedAt),
+    nodeCount: Object.keys(preset.workflow || {}).length,
+    loras: extractComfyUiLoraSlots(preset.workflow),
+    params: extractComfyUiParamSlots(preset)
+  };
+}
+
+function saveComfyUiWorkflowEdits(body = {}) {
+  const key = safeText(body.name).toLowerCase();
+  if (!key || key === "builtin") {
+    throw new Error("builtin 工作流沒有可儲存的預設檔。");
+  }
+  const preset = loadComfyUiWorkflowPreset(key);
+  if (!preset) {
+    throw new Error(`找不到工作流 ${key}。`);
+  }
+  const next = cloneData(preset, {});
+  applyComfyUiLoraSlots(next.workflow, Array.isArray(body.loras) ? body.loras : []);
+  applyComfyUiParamSlots(next.workflow, next, Array.isArray(body.params) ? body.params : []);
+  next.name = safeText(next.name) || key;
+  next.editedAt = nowIso();
+  const dir = getComfyUiUserWorkflowDir();
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${key}.json`), `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  clearComfyUiPresetCache();
+  return buildComfyUiWorkflowEditorPayload(key);
+}
+
+function resetComfyUiWorkflowPreset(name = "") {
+  const key = safeText(name).toLowerCase();
+  if (!key) {
+    throw new Error("缺少工作流名稱。");
+  }
+  const file = path.join(getComfyUiUserWorkflowDir(), `${key}.json`);
+  if (fs.existsSync(file)) {
+    fs.rmSync(file, { force: true });
+  }
+  clearComfyUiPresetCache();
+  return buildComfyUiWorkflowEditorPayload(key);
+}
+
+function listComfyUiWorkflows() {
+  const names = new Set();
+  for (const dir of [getComfyUiWorkflowDir(), getComfyUiUserWorkflowDir()]) {
+    try {
+      fs.readdirSync(dir)
+        .filter((file) => /\.json$/iu.test(file))
+        .forEach((file) => names.add(file.replace(/\.json$/iu, "")));
+    } catch {
+      // 資料夾不存在時忽略
+    }
+  }
+  names.delete("builtin");
+  const items = [...names].sort().map((name) => {
+    const found = resolveComfyUiPresetSource(name);
+    const preset = loadComfyUiWorkflowPreset(name);
+    const activeLoras = preset
+      ? extractComfyUiLoraSlots(preset.workflow)
+        .filter((slot) => slot.on && slot.lora)
+        .map((slot) => slot.lora.split(/[\\/]/u).pop())
+      : [];
+    return {
+      name,
+      source: found?.source || "bundled",
+      customized: found?.source === "user",
+      loras: activeLoras
+    };
+  });
+  items.push({ name: "builtin", source: "builtin", customized: false, loras: [] });
+  return items;
+}
+
+async function getComfyUiAvailableLoras() {
+  try {
+    const response = await fetchWithTimeout(`${getComfyUiBaseUrl()}/object_info/LoraLoader`, {}, 15000);
+    if (!response.ok) {
+      return [];
+    }
+    const data = await response.json().catch(() => null);
+    const spec = data?.LoraLoader?.input?.required?.lora_name;
+    const list = Array.isArray(spec) ? spec[0] : null;
+    return Array.isArray(list) ? list.map((item) => safeText(item)).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
 }
 
 function comfyUiAspectRatio(width, height) {
@@ -5056,9 +5318,9 @@ function summarizeComfyUiWorkflow(workflow = {}) {
   return summary;
 }
 
-async function generateComfyUiImages({ settings = {} } = {}) {
+async function generateComfyUiImages({ settings = {}, presetName = "" } = {}) {
   const base = getComfyUiBaseUrl();
-  const workflowName = getComfyUiWorkflowName();
+  const workflowName = safeText(presetName).toLowerCase() || getComfyUiWorkflowName();
   const preset = workflowName && workflowName !== "builtin"
     ? loadComfyUiWorkflowPreset(workflowName)
     : null;
@@ -13245,6 +13507,59 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/novelai/generate" && method === "POST") {
       const body = await readBody(req);
       sendJson(res, 200, await generateNovelAiImages(body));
+      return;
+    }
+
+    if (pathname === "/api/comfyui/workflows" && method === "GET") {
+      sendJson(res, 200, {
+        active: getComfyUiWorkflowName(),
+        endpoint: getComfyUiBaseUrl(),
+        paramMode: getComfyUiParamMode(),
+        items: listComfyUiWorkflows()
+      });
+      return;
+    }
+
+    if (pathname === "/api/comfyui/workflow" && method === "GET") {
+      const name = safeText(url.searchParams.get("name")) || getComfyUiWorkflowName();
+      const payload = buildComfyUiWorkflowEditorPayload(name);
+      payload.availableLoras = await getComfyUiAvailableLoras();
+      sendJson(res, 200, payload);
+      return;
+    }
+
+    if (pathname === "/api/comfyui/workflow" && method === "PUT") {
+      const body = await readBody(req);
+      sendJson(res, 200, saveComfyUiWorkflowEdits(body));
+      return;
+    }
+
+    if (pathname === "/api/comfyui/workflow" && method === "DELETE") {
+      const name = safeText(url.searchParams.get("name"));
+      sendJson(res, 200, resetComfyUiWorkflowPreset(name));
+      return;
+    }
+
+    if (pathname === "/api/comfyui/test" && method === "POST") {
+      const body = await readBody(req);
+      const presetName = safeText(body.name) || getComfyUiWorkflowName();
+      const prompt = safeText(body.prompt);
+      if (!prompt) {
+        sendJson(res, 400, { error: "請輸入測試用 prompt。" });
+        return;
+      }
+      const result = await generateComfyUiImages({
+        settings: {
+          prompt,
+          negativePrompt: safeText(body.negativePrompt),
+          seed: Number(body.seed) || undefined
+        },
+        presetName
+      });
+      sendJson(res, 200, {
+        workflow: presetName,
+        images: result.images
+      });
       return;
     }
 
