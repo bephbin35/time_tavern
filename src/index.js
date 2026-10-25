@@ -5382,6 +5382,9 @@ async function generateComfyUiImages({ settings = {}, presetName = "" } = {}) {
         width: summary.width,
         height: summary.height,
         sampler: summary.sampler,
+        loras: extractComfyUiLoraSlots(workflow)
+          .filter((slot) => slot.on && slot.lora)
+          .map((slot) => ({ slot: slot.slot, lora: slot.lora.split(/[\\/]/u).pop(), strength: slot.strength })),
         promptId
       }
     });
