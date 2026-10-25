@@ -4230,9 +4230,10 @@ function normalizeNovelAiGenerationRequest(input = {}) {
     ? "karras"
     : normalizePlainText(source.noiseSchedule || source.noise_schedule) || "karras";
   const imageFormat = normalizePlainText(source.imageFormat || source.image_format) === "webp" ? "webp" : "png";
-  const rawSeed = Number(source.seed);
-  const seed = Number.isFinite(rawSeed) && rawSeed >= 0
-    ? Math.floor(rawSeed) >>> 0
+  // 空字串或 null 代表「不指定」，不能讓 Number("") 變成 0，否則每張圖都會用同一個 seed。
+  const rawSeedValue = source.seed === "" || source.seed == null ? Number.NaN : Number(source.seed);
+  const seed = Number.isFinite(rawSeedValue) && rawSeedValue >= 0
+    ? Math.floor(rawSeedValue) >>> 0
     : Math.floor(Math.random() * 0xffffffff) >>> 0;
   const baseImage = stripDataUrlPrefix(source.baseImage || source.image);
   const strength = clampNumber(source.strength, 0.7, 0, 1);
@@ -5185,11 +5186,12 @@ function comfyUiAspectRatio(width, height) {
 
 function buildComfyUiParamValues(settings = {}) {
   const mode = getComfyUiParamMode();
+  const rawSeed = settings.seed === "" || settings.seed == null ? Number.NaN : Number(settings.seed);
   const values = {
     prompt: normalizePlainText(settings.prompt),
     // time_tavern 沒有角色分段；清空工作流內的示範角色，避免每張都套同一個角色。
     prompt_character: "",
-    seed: Number(settings.seed)
+    seed: Number.isFinite(rawSeed) && rawSeed >= 0 ? Math.floor(rawSeed) >>> 0 : Number.NaN
   };
   const negativePrompt = normalizePlainText(settings.negativePrompt);
   if (negativePrompt) {
@@ -5223,6 +5225,10 @@ function applyComfyUiWorkflowPreset(preset = {}, settings = {}) {
     }
     const node = workflow[nodeId];
     if (!node || !node.inputs || typeof node.inputs !== "object") {
+      continue;
+    }
+    // NaN（例如沒有指定 seed）不要寫進工作流，交給下面的 seed 補漏邏輯隨機化。
+    if (typeof values[paramName] === "number" && !Number.isFinite(values[paramName])) {
       continue;
     }
     node.inputs[inputKey] = values[paramName];
