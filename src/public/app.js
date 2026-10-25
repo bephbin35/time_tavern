@@ -1,4 +1,4 @@
-﻿import {
+import {
   canDisableChatApiReasoning,
   createChatApiProviderDrafts,
   getChatApiProviderEnvEntries,
@@ -671,6 +671,52 @@ const ENV_FIELD_GROUPS = [
         type: "password",
         autocomplete: "off",
         help: "只保存在本機 .env 與 data/environment.env，不加入故事 Key 租用。"
+      }
+    ]
+  },
+  {
+    title: "出圖 API（ComfyUI）",
+    description: "對話跑圖與 NovelAI 頁可改由本機 ComfyUI 生成；選 NovelAI 時沿用原本的 Token 流程。",
+    fields: [
+      {
+        key: "IMAGE_GENERATION_PROVIDER",
+        label: "出圖供應商",
+        type: "select",
+        options: [
+          ["novelai", "NovelAI"],
+          ["comfyui", "ComfyUI（本機）"]
+        ],
+        help: "選 ComfyUI 時不需要 NOVELAI_API_TOKEN，改為連線下方的 Base URL。"
+      },
+      {
+        key: "COMFYUI_BASE_URL",
+        label: "ComfyUI Base URL",
+        type: "text",
+        placeholder: "http://127.0.0.1:8188",
+        help: "ComfyUI 伺服器位址；留空使用 http://127.0.0.1:8188。"
+      },
+      {
+        key: "COMFYUI_CHECKPOINT",
+        label: "ComfyUI 模型檔名",
+        type: "text",
+        placeholder: "waiIllustriousSDXL_v170.safetensors",
+        help: "必須是 ComfyUI models/checkpoints 內的檔名。"
+      },
+      {
+        key: "COMFYUI_NEGATIVE_PROMPT",
+        label: "ComfyUI 負面提示詞",
+        type: "text",
+        placeholder: "留空使用內建預設",
+        help: "圖片設定有負面提示詞時優先使用該值。"
+      },
+      {
+        key: "COMFYUI_TIMEOUT_MS",
+        label: "ComfyUI 逾時（毫秒）",
+        type: "number",
+        placeholder: "600000",
+        min: "30000",
+        step: "10000",
+        help: "單次出圖等待上限；本機 SDXL 一張約 60–90 秒。"
       }
     ]
   },

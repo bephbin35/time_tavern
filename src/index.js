@@ -1,4 +1,4 @@
-﻿import "dotenv/config";
+import "dotenv/config";
 import dotenv from "dotenv";
 import fs from "node:fs";
 import path from "node:path";
@@ -3896,7 +3896,41 @@ async function fetchNovelAiJson(pathname, options = {}) {
   return response.json();
 }
 
+async function getComfyUiStatus() {
+  const endpoint = getComfyUiBaseUrl();
+  const status = {
+    configured: true,
+    provider: "comfyui",
+    endpoint,
+    checkpoint: getComfyUiCheckpoint(),
+    ok: false
+  };
+  try {
+    const response = await fetchWithTimeout(`${endpoint}/system_stats`, {}, 15000);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const stats = await response.json().catch(() => ({}));
+    const device = Array.isArray(stats?.devices) ? stats.devices[0] || {} : {};
+    return {
+      ...status,
+      ok: true,
+      comfyuiVersion: safeText(stats?.system?.comfyui_version),
+      device: safeText(device?.name),
+      vramTotal: Number(device?.vram_total || 0) || null
+    };
+  } catch (error) {
+    return {
+      ...status,
+      error: `ComfyUI 連線失敗（${endpoint}）：${safeText(error?.message) || error}`
+    };
+  }
+}
+
 async function getNovelAiStatus() {
+  if (isComfyUiImageProvider()) {
+    return getComfyUiStatus();
+  }
   const configured = Boolean(getNovelAiToken());
   if (!configured) {
     return {
@@ -4659,10 +4693,228 @@ function isSafeNovelAiAlbumId(value = "") {
   return /^[A-Za-z0-9_-]+$/u.test(safeText(value));
 }
 
+// ── ComfyUI 出圖（IMAGE_GENERATION_PROVIDER=comfyui） ──────────────────────
+function getImageGenerationProvider() {
+  return normalizePlainText(envFirstText(["IMAGE_GENERATION_PROVIDER"], "novelai")).toLowerCase() || "novelai";
+}
+
+function isComfyUiImageProvider() {
+  return getImageGenerationProvider() === "comfyui";
+}
+
+function getComfyUiBaseUrl() {
+  return envFirstText(["COMFYUI_BASE_URL", "COMFYUI_API_BASE_URL"], "http://127.0.0.1:8188").replace(/\/+$/u, "");
+}
+
+function getComfyUiCheckpoint() {
+  return envFirstText(["COMFYUI_CHECKPOINT"], "waiIllustriousSDXL_v170.safetensors");
+}
+
+function getComfyUiTimeoutMs() {
+  return Math.max(30000, envFirstNumber(["COMFYUI_TIMEOUT_MS"], 600000));
+}
+
+function getComfyUiNegativePrompt() {
+  return envFirstText(
+    ["COMFYUI_NEGATIVE_PROMPT"],
+    "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, jpeg artifacts, signature, watermark, username, blurry"
+  );
+}
+
+const COMFYUI_SAMPLER_ALIASES = new Map([
+  ["k_euler_ancestral", "euler_ancestral"],
+  ["k_euler", "euler"],
+  ["k_dpmpp_2m", "dpmpp_2m"],
+  ["k_dpmpp_2s_ancestral", "dpmpp_2s_ancestral"],
+  ["k_dpmpp_sde", "dpmpp_sde"],
+  ["k_lms", "lms"],
+  ["k_heun", "heun"],
+  ["ddim", "ddim"]
+]);
+
+function normalizeComfyUiSampler(value = "") {
+  const raw = normalizePlainText(value).toLowerCase();
+  if (!raw) {
+    return "euler_ancestral";
+  }
+  if (COMFYUI_SAMPLER_ALIASES.has(raw)) {
+    return COMFYUI_SAMPLER_ALIASES.get(raw);
+  }
+  return raw.startsWith("k_") ? "euler_ancestral" : raw;
+}
+
+function normalizeComfyUiDimension(value, fallback) {
+  const size = clampInteger(value, fallback, 64, 2048);
+  return Math.min(2048, Math.max(64, Math.round(size / 8) * 8));
+}
+
+function buildComfyUiTxt2ImgWorkflow(settings = {}) {
+  const prompt = normalizePlainText(settings.prompt);
+  if (!prompt) {
+    throw new Error("Prompt 不可空白。");
+  }
+  const checkpoint = getComfyUiCheckpoint();
+  const negativePrompt = normalizePlainText(settings.negativePrompt) || getComfyUiNegativePrompt();
+  const width = normalizeComfyUiDimension(settings.width, 832);
+  const height = normalizeComfyUiDimension(settings.height, 1216);
+  const steps = clampInteger(settings.steps, 28, 1, 60);
+  const cfg = clampNumber(settings.scale, 5, 1, 20);
+  const rawSeed = Number(settings.seed);
+  const seed = Number.isFinite(rawSeed) && rawSeed >= 0
+    ? Math.floor(rawSeed) >>> 0
+    : Math.floor(Math.random() * 0xffffffff) >>> 0;
+  const batchSize = clampInteger(settings.samples, 1, 1, 4);
+  const samplerName = normalizeComfyUiSampler(settings.sampler);
+  return {
+    "3": {
+      class_type: "KSampler",
+      inputs: {
+        seed,
+        steps,
+        cfg,
+        sampler_name: samplerName,
+        scheduler: "karras",
+        denoise: 1,
+        model: ["4", 0],
+        positive: ["6", 0],
+        negative: ["7", 0],
+        latent_image: ["5", 0]
+      }
+    },
+    "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: checkpoint } },
+    "5": { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: batchSize } },
+    "6": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["4", 1] } },
+    "7": { class_type: "CLIPTextEncode", inputs: { text: negativePrompt, clip: ["4", 1] } },
+    "8": { class_type: "VAEDecode", inputs: { samples: ["3", 0], vae: ["4", 2] } },
+    "9": { class_type: "SaveImage", inputs: { filename_prefix: "time_tavern", images: ["8", 0] } }
+  };
+}
+
+async function waitForComfyUiResult(promptId, baseUrl = getComfyUiBaseUrl(), timeoutMs = getComfyUiTimeoutMs()) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = "";
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    let response;
+    try {
+      response = await fetchWithTimeout(`${baseUrl}/history/${encodeURIComponent(promptId)}`, {}, 30000);
+    } catch (error) {
+      lastError = safeText(error?.message) || String(error);
+      continue;
+    }
+    if (!response.ok) {
+      lastError = `HTTP ${response.status}`;
+      continue;
+    }
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      continue;
+    }
+    const entry = payload?.[promptId];
+    if (!entry) {
+      continue;
+    }
+    const files = Object.values(entry.outputs || {})
+      .flatMap((output) => (Array.isArray(output?.images) ? output.images : []))
+      .filter((file) => safeText(file?.filename));
+    if (files.length > 0) {
+      return files;
+    }
+    const statusStr = safeText(entry?.status?.status_str);
+    if (statusStr === "error") {
+      const detail = (Array.isArray(entry?.status?.messages) ? entry.status.messages : [])
+        .map((item) => safeText(Array.isArray(item) ? item[1]?.message : ""))
+        .filter(Boolean)
+        .join("；");
+      throw new Error(`ComfyUI 執行失敗${detail ? `：${detail}` : ""}`);
+    }
+    if (statusStr === "success") {
+      break;
+    }
+  }
+  throw new Error(lastError
+    ? `ComfyUI 出圖失敗：${lastError}`
+    : `ComfyUI 在 ${Math.round(timeoutMs / 1000)} 秒內沒有完成出圖。`);
+}
+
+async function generateComfyUiImages({ settings = {} } = {}) {
+  const base = getComfyUiBaseUrl();
+  const workflow = buildComfyUiTxt2ImgWorkflow(settings);
+  const timeoutMs = getComfyUiTimeoutMs();
+  const clientId = `time-tavern-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  let submitResponse;
+  try {
+    submitResponse = await fetchWithTimeout(`${base}/prompt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: workflow, client_id: clientId })
+    }, 60000);
+  } catch (error) {
+    throw new Error(`無法連線 ComfyUI（${base}）：${safeText(error?.message) || error}`);
+  }
+  if (!submitResponse.ok) {
+    const detail = safeText(await submitResponse.text().catch(() => ""));
+    throw new Error(`ComfyUI 拒絕工作流（HTTP ${submitResponse.status}）${detail ? `：${detail.slice(0, 400)}` : ""}`);
+  }
+  const submitted = await submitResponse.json().catch(() => null);
+  const promptId = safeText(submitted?.prompt_id);
+  if (!promptId) {
+    throw new Error("ComfyUI 沒有回傳 prompt_id。");
+  }
+  const files = await waitForComfyUiResult(promptId, base, timeoutMs);
+  const images = [];
+  for (const [index, file] of files.entries()) {
+    const query = new URLSearchParams({
+      filename: safeText(file?.filename),
+      subfolder: safeText(file?.subfolder),
+      type: safeText(file?.type) || "output"
+    });
+    const imageResponse = await fetchWithTimeout(`${base}/view?${query.toString()}`, {}, 120000);
+    if (!imageResponse.ok) {
+      continue;
+    }
+    const buffer = Buffer.from(await imageResponse.arrayBuffer());
+    const mimeType = getMimeTypeFromFileName(safeText(file?.filename)) || "image/png";
+    images.push({
+      id: newId("comfy_img"),
+      fileName: safeText(file?.filename) || `comfyui-${index + 1}.png`,
+      mimeType,
+      dataUrl: `data:${mimeType};base64,${buffer.toString("base64")}`,
+      metadata: {
+        provider: "comfyui",
+        checkpoint: getComfyUiCheckpoint(),
+        prompt: safeText(settings.prompt),
+        negativePrompt: safeText(workflow["7"].inputs.text),
+        seed: workflow["3"].inputs.seed,
+        steps: workflow["3"].inputs.steps,
+        cfg: workflow["3"].inputs.cfg,
+        width: workflow["5"].inputs.width,
+        height: workflow["5"].inputs.height,
+        sampler: workflow["3"].inputs.sampler_name,
+        promptId
+      }
+    });
+  }
+  if (images.length === 0) {
+    throw new Error("ComfyUI 回傳了結果，但圖片下載失敗。");
+  }
+  return {
+    images,
+    settings,
+    request: workflow,
+    correlationId: promptId
+  };
+}
+
 async function generateNovelAiImages(body = {}) {
   const { settings, apiPayload } = normalizeNovelAiGenerationRequest(body);
   if (!settings.prompt) {
     throw new Error("Prompt 不可空白。");
+  }
+  if (isComfyUiImageProvider()) {
+    return generateComfyUiImages({ settings });
   }
   await encodeNovelAiV4Vibes(apiPayload);
   const correlationId = makeNovelAiCorrelationId();
@@ -12612,11 +12864,11 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/api/env" && method === "PUT") {
       const body = await readBody(req);
-      const previousNovelAiConfigured = Boolean(getNovelAiToken());
+      const previousNovelAiConfigured = Boolean(getNovelAiToken()) || isComfyUiImageProvider();
       const previousChatApiProvider = getChatApiProvider();
       const previousChatApiKeyGroups = getChatApiKeyGroupFingerprints(process.env);
       const content = saveEnvFileContent(body?.content);
-      const novelAiConfigured = Boolean(getNovelAiToken());
+      const novelAiConfigured = Boolean(getNovelAiToken()) || isComfyUiImageProvider();
       const nextChatApiProvider = getChatApiProvider();
       const nextChatApiKeyGroups = getChatApiKeyGroupFingerprints(process.env);
       const chatApiKeyAssignmentsReset = shouldResetConversationApiKeyAssignments({

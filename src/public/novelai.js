@@ -2168,6 +2168,12 @@ function estimateAnlas(settings = getFormSettings()) {
 
 function renderCostPreview() {
   const settings = getFormSettings();
+  if (novelAiStatusPayload?.provider === "comfyui") {
+    el.novelAiCostPreview.textContent = "本機出圖";
+    el.novelAiCostPreview.title = "由本機 ComfyUI 生成，不消耗 Anlas。";
+    updateStudioSummary(settings);
+    return;
+  }
   const estimate = estimateAnlas(settings);
   const remaining = Number(novelAiStatusPayload?.remainingAnlas);
   const remainingText = Number.isFinite(remaining) ? `｜目前剩餘 ${remaining} Anlas` : "";
@@ -2214,6 +2220,9 @@ function updateRangeValues() {
 }
 
 function formatStatus(payload = novelAiStatusPayload) {
+  if (payload?.provider === "comfyui") {
+    return payload?.ok ? "ComfyUI: 就緒" : "ComfyUI: 離線";
+  }
   if (!payload?.configured) {
     return "Anlas: -";
   }
@@ -2228,7 +2237,14 @@ async function refreshStatus() {
   try {
     novelAiStatusPayload = await request("/api/novelai/status");
     el.novelAiStatus.textContent = formatStatus(novelAiStatusPayload);
-    el.novelAiStatus.title = novelAiStatusPayload?.ok
+    el.novelAiStatus.title = novelAiStatusPayload?.provider === "comfyui"
+      ? [
+        novelAiStatusPayload?.ok ? "本機 ComfyUI 已連線" : novelAiStatusPayload?.error || "ComfyUI 離線",
+        novelAiStatusPayload?.endpoint || "",
+        novelAiStatusPayload?.checkpoint || "",
+        novelAiStatusPayload?.device || ""
+      ].filter(Boolean).join("｜")
+      : novelAiStatusPayload?.ok
       ? [
         `固定 ${Number(novelAiStatusPayload.fixedAnlas || 0)}`,
         `已購買 ${Number(novelAiStatusPayload.purchasedAnlas || 0)}`,
