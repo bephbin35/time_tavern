@@ -4857,7 +4857,7 @@ function getComfyUiWorkflowDir() {
 }
 
 function getComfyUiWorkflowName() {
-  return normalizePlainText(envFirstText(["COMFYUI_WORKFLOW"], "sdxl0815")).toLowerCase() || "builtin";
+  return normalizePlainText(envFirstText(["COMFYUI_WORKFLOW"], "anima")).toLowerCase() || "builtin";
 }
 
 function getComfyUiParamMode() {
@@ -8207,7 +8207,8 @@ function buildCompactContextCompressionInstructionPrompt(
     return [
       mainRules,
       moduleRules,
-      "只輸出可直接送去 NovelAI 的 Base Prompt；不要輸出標題、解釋、JSON 或 Markdown。"
+      getMultiCharacterImagePromptRules(),
+      "只輸出可直接送去 NovelAI 或 ComfyUI 的 Base Prompt；不要輸出標題、解釋、JSON 或 Markdown。"
     ].filter(Boolean).join("\n\n");
   }
 
@@ -8567,6 +8568,41 @@ function formatRoleCardImagePromptCustomSections(roleCard = {}, index = 0) {
   ].filter(Boolean).join("\n");
 }
 
+function clampImagePromptText(value = "", limit = 400) {
+  const text = safeText(value).replace(/\s+/gu, " ").trim();
+  if (!text) {
+    return "";
+  }
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+function formatRoleCardImagePromptFallbackBlock(roleCard = {}, index = 0) {
+  if (!roleCard) {
+    return "";
+  }
+  const name = safeText(roleCard.name) || `角色 ${index + 1}`;
+  const description = clampImagePromptText(roleCard.description, 400);
+  const personality = clampImagePromptText(roleCard.personality, 160);
+  const scene = clampImagePromptText(roleCard.scene, 200);
+  return [
+    `角色:${name}`,
+    description ? `外觀與背景:${description}` : "",
+    personality ? `性格氣質:${personality}` : "",
+    scene ? `常見場景:${scene}` : ""
+  ].filter(Boolean).join("\n");
+}
+
+function getMultiCharacterImagePromptRules() {
+  return [
+    "輸出結構固定為：人數與構圖 tag、場景與光線 tag、每個在場角色一段「角色名：外觀 tag」。",
+    "人數 tag 只能出現一次，且必須與畫面中實際出現的角色數一致：1girl、1boy、2girls、1girl, 1boy、3girls 等。",
+    "每個在場角色都要各自交代髮色、髮型、瞳色、服裝與當下姿態；不同角色的特徵不可互相混用或互換。",
+    "已離場、未在場或只是在對話中被提及的角色，不要畫進畫面，也不要給他們 tag。",
+    "同一畫面有兩個以上角色時，每一段都以該角色名開頭，讓每個角色的 tag 各自獨立、不會混在一起。",
+    "不要為了湊人數而憑空增加角色；人數與「在場角色」不符時，以在場角色為準。"
+  ].join("\n");
+}
+
 function buildImagePromptRoleCardContextMessage(currentState = state, runtimeUserName = "", profile = {}) {
   const resolvedUserName = resolveUserDisplayName(currentState.userProfile, runtimeUserName);
   const activeRoleCard = getActiveRoleCard(currentState);
@@ -8576,12 +8612,17 @@ function buildImagePromptRoleCardContextMessage(currentState = state, runtimeUse
   const drawingBlocks = cards
     .map((card, index) => {
       const renderedCard = renderRoleCardWithUser(card, resolvedUserName);
-      return formatRoleCardImagePromptCustomSections(renderedCard, index);
+      const customBlock = formatRoleCardImagePromptCustomSections(renderedCard, index);
+      return customBlock || formatRoleCardImagePromptFallbackBlock(renderedCard, index);
     })
     .filter(Boolean);
 
   if (drawingBlocks.length > 0) {
-    return ["繪圖角色卡資料", drawingBlocks.join("\n\n")].join("\n");
+    return [
+      "繪圖角色卡資料",
+      cards.length > 1 ? `角色總數:${cards.length}` : "",
+      drawingBlocks.join("\n\n")
+    ].filter(Boolean).join("\n");
   }
 
   return shouldCompressionProfileReadRoleCard(profile)

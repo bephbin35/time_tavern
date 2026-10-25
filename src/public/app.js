@@ -693,9 +693,9 @@ const ENV_FIELD_GROUPS = [
         label: "出圖工作流",
         type: "select",
         options: [
-          ["sdxl0815", "sdxl0815（SDXL 動漫，放大到 2048×3072）"],
-          ["anima", "anima（Anima／Qwen 文字編碼，904×1600）"],
-          ["krea2", "krea2（Krea 2，8 步快速）"],
+          ["anima", "anima（Anima／Qwen 文字編碼，904×1600，預設）"],
+          ["sdxl0815", "sdxl0815（SDXL 動漫 tag，放大到 2048×3072）"],
+          ["krea2", "krea2（Krea 2，8 步快速，自然語言）"],
           ["builtin", "builtin（內建簡單工作流，用下方模型檔名）"]
         ],
         help: "對應預設資料夾 defaults/comfyui-workflows 內的 JSON；參數會自動套用。"
