@@ -4,6 +4,7 @@ const el = {
   sourceBadge: document.getElementById("cfSourceBadge"),
   workflowHint: document.getElementById("cfWorkflowHint"),
   loraList: document.getElementById("cfLoraList"),
+  loraPrompt: document.getElementById("cfLoraPrompt"),
   paramList: document.getElementById("cfParamList"),
   saveBtn: document.getElementById("cfSaveBtn"),
   resetBtn: document.getElementById("cfResetBtn"),
@@ -181,6 +182,9 @@ async function loadWorkflow(name) {
     data.editedAt ? `上次儲存 ${data.editedAt}` : ""
   ].filter(Boolean).join("｜");
   renderLoras();
+  if (el.loraPrompt) {
+    el.loraPrompt.value = data.loraPrompt || "";
+  }
   renderParams();
   setStatus(`已載入 ${data.name}`);
 }
@@ -216,7 +220,12 @@ async function save() {
     const data = await request("/api/comfyui/workflow", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: payload.name, loras: collectLoras(), params: collectParams() })
+      body: JSON.stringify({
+        name: payload.name,
+        loras: collectLoras(),
+        params: collectParams(),
+        loraPrompt: el.loraPrompt ? el.loraPrompt.value : ""
+      })
     });
     payload = { ...data, availableLoras };
     el.sourceBadge.textContent = "自訂（data/）";

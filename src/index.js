@@ -5074,6 +5074,7 @@ function buildComfyUiWorkflowEditorPayload(name = "") {
     source: found?.source || "bundled",
     description: safeText(preset.description),
     editedAt: safeText(preset.editedAt),
+    loraPrompt: safeText(preset.loraPrompt),
     nodeCount: Object.keys(preset.workflow || {}).length,
     loras: extractComfyUiLoraSlots(preset.workflow),
     params: extractComfyUiParamSlots(preset)
@@ -5092,6 +5093,9 @@ function saveComfyUiWorkflowEdits(body = {}) {
   const next = cloneData(preset, {});
   applyComfyUiLoraSlots(next.workflow, Array.isArray(body.loras) ? body.loras : []);
   applyComfyUiParamSlots(next.workflow, next, Array.isArray(body.params) ? body.params : []);
+  if (body.loraPrompt !== undefined) {
+    next.loraPrompt = safeText(body.loraPrompt);
+  }
   next.name = safeText(next.name) || key;
   next.editedAt = nowIso();
   const dir = getComfyUiUserWorkflowDir();
@@ -5330,9 +5334,14 @@ async function generateComfyUiImages({ settings = {}, presetName = "" } = {}) {
   const preset = workflowName && workflowName !== "builtin"
     ? loadComfyUiWorkflowPreset(workflowName)
     : null;
+  // 工作流層級的固定前綴（LoRA 觸發詞、畫風詞）每次出圖都自動帶上。
+  const loraPrompt = safeText(preset?.loraPrompt);
+  const basePrompt = safeText(settings.prompt);
+  const finalPrompt = loraPrompt && basePrompt ? `${loraPrompt}, ${basePrompt}` : (loraPrompt || basePrompt);
+  const effectiveSettings = finalPrompt === basePrompt ? settings : { ...settings, prompt: finalPrompt };
   const resolved = preset
-    ? applyComfyUiWorkflowPreset(preset, settings)
-    : { workflow: buildComfyUiTxt2ImgWorkflow(settings), mode: "builtin" };
+    ? applyComfyUiWorkflowPreset(preset, effectiveSettings)
+    : { workflow: buildComfyUiTxt2ImgWorkflow(effectiveSettings), mode: "builtin" };
   const workflow = resolved.workflow;
   const timeoutMs = getComfyUiTimeoutMs();
   const clientId = `time-tavern-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
@@ -5380,7 +5389,7 @@ async function generateComfyUiImages({ settings = {}, presetName = "" } = {}) {
         workflow: preset ? safeText(preset.name || workflowName) : "builtin",
         paramMode: resolved.mode,
         checkpoint: getComfyUiWorkflowCheckpoint(workflow) || getComfyUiCheckpoint(),
-        prompt: safeText(settings.prompt),
+        prompt: safeText(finalPrompt),
         negativePrompt: summary.negativePrompt,
         seed: summary.seed,
         steps: summary.steps,
