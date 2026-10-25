@@ -1,0 +1,8 @@
+# Windows 指令碼維持 CRLF（cmd 對 LF-only 的 batch label 解析不穩）
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Unix 指令碼維持 LF
+*.sh text eol=lf
+*.command text eol=lf
