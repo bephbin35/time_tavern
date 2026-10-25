@@ -8833,30 +8833,6 @@ function formatRoleCardImagePromptCustomSections(roleCard = {}, index = 0) {
   ].filter(Boolean).join("\n");
 }
 
-function clampImagePromptText(value = "", limit = 400) {
-  const text = safeText(value).replace(/\s+/gu, " ").trim();
-  if (!text) {
-    return "";
-  }
-  return text.length > limit ? `${text.slice(0, limit)}…` : text;
-}
-
-function formatRoleCardImagePromptFallbackBlock(roleCard = {}, index = 0) {
-  if (!roleCard) {
-    return "";
-  }
-  const name = safeText(roleCard.name) || `角色 ${index + 1}`;
-  const description = clampImagePromptText(roleCard.description, 400);
-  const personality = clampImagePromptText(roleCard.personality, 160);
-  const scene = clampImagePromptText(roleCard.scene, 200);
-  return [
-    `角色:${name}`,
-    description ? `外觀與背景:${description}` : "",
-    personality ? `性格氣質:${personality}` : "",
-    scene ? `常見場景:${scene}` : ""
-  ].filter(Boolean).join("\n");
-}
-
 function getMultiCharacterImagePromptRules() {
   return [
     "輸出結構固定為：人數與構圖 tag、場景與光線 tag、每個在場角色一段「角色名：外觀 tag」。",
@@ -8877,8 +8853,7 @@ function buildImagePromptRoleCardContextMessage(currentState = state, runtimeUse
   const drawingBlocks = cards
     .map((card, index) => {
       const renderedCard = renderRoleCardWithUser(card, resolvedUserName);
-      const customBlock = formatRoleCardImagePromptCustomSections(renderedCard, index);
-      return customBlock || formatRoleCardImagePromptFallbackBlock(renderedCard, index);
+      return formatRoleCardImagePromptCustomSections(renderedCard, index);
     })
     .filter(Boolean);
 
