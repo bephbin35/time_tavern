@@ -1,0 +1,396 @@
+{
+  "id": "a709cd9e-c592-44fb-8ad2-3cdd47deee25",
+  "name": "sdxl0815",
+  "description": "",
+  "workflow": {
+    "1": {
+      "inputs": {
+        "ckpt_name": "waiIllustriousSDXL_v100.safetensors"
+      },
+      "class_type": "CheckpointLoaderSimple",
+      "_meta": {
+        "title": "載入檢查點"
+      }
+    },
+    "2": {
+      "inputs": {
+        "stop_at_clip_layer": -2,
+        "clip": [
+          "33",
+          1
+        ]
+      },
+      "class_type": "CLIPSetLastLayer",
+      "_meta": {
+        "title": "CLIP 設定最後一層"
+      }
+    },
+    "3": {
+      "inputs": {
+        "text": [
+          "51",
+          0
+        ],
+        "clip": [
+          "2",
+          0
+        ]
+      },
+      "class_type": "CLIPTextEncode",
+      "_meta": {
+        "title": "positive"
+      }
+    },
+    "4": {
+      "inputs": {
+        "text": "worst quality,low quality,bad anatomy,bad hands,multiple views,2koma,4koma,watermark",
+        "clip": [
+          "2",
+          0
+        ]
+      },
+      "class_type": "CLIPTextEncode",
+      "_meta": {
+        "title": "negative"
+      }
+    },
+    "5": {
+      "inputs": {
+        "seed": 355606591300618,
+        "steps": 28,
+        "cfg": 4.5,
+        "sampler_name": "euler_ancestral",
+        "scheduler": "karras",
+        "denoise": 1,
+        "model": [
+          "33",
+          0
+        ],
+        "positive": [
+          "3",
+          0
+        ],
+        "negative": [
+          "4",
+          0
+        ],
+        "latent_image": [
+          "6",
+          0
+        ]
+      },
+      "class_type": "KSampler",
+      "_meta": {
+        "title": "KSampler"
+      }
+    },
+    "6": {
+      "inputs": {
+        "width": 1024,
+        "height": 1536,
+        "batch_size": 1
+      },
+      "class_type": "EmptyLatentImage",
+      "_meta": {
+        "title": "空白潛在影像"
+      }
+    },
+    "7": {
+      "inputs": {
+        "samples": [
+          "14",
+          0
+        ],
+        "vae": [
+          "1",
+          2
+        ]
+      },
+      "class_type": "VAEDecode",
+      "_meta": {
+        "title": "VAE 解碼"
+      }
+    },
+    "8": {
+      "inputs": {
+        "filename_prefix": "ComfyUI",
+        "images": [
+          "7",
+          0
+        ]
+      },
+      "class_type": "SaveImage",
+      "_meta": {
+        "title": "儲存圖片"
+      }
+    },
+    "9": {
+      "inputs": {
+        "tile_size": 512,
+        "overlap": 64,
+        "temporal_size": 64,
+        "temporal_overlap": 8,
+        "samples": [
+          "5",
+          0
+        ],
+        "vae": [
+          "1",
+          2
+        ]
+      },
+      "class_type": "VAEDecodeTiled",
+      "_meta": {
+        "title": "VAE 解碼（分割區塊）"
+      }
+    },
+    "10": {
+      "inputs": {
+        "model_name": "R-ESRGAN 4x+ Anime6B.pth"
+      },
+      "class_type": "UpscaleModelLoader",
+      "_meta": {
+        "title": "載入放大模型"
+      }
+    },
+    "11": {
+      "inputs": {
+        "upscale_model": [
+          "10",
+          0
+        ],
+        "image": [
+          "9",
+          0
+        ]
+      },
+      "class_type": "ImageUpscaleWithModel",
+      "_meta": {
+        "title": "圖片放大（使用模型）"
+      }
+    },
+    "12": {
+      "inputs": {
+        "upscale_method": "nearest-exact",
+        "width": 2048,
+        "height": 3072,
+        "crop": "disabled",
+        "image": [
+          "11",
+          0
+        ]
+      },
+      "class_type": "ImageScale",
+      "_meta": {
+        "title": "放大圖片"
+      }
+    },
+    "13": {
+      "inputs": {
+        "tile_size": 512,
+        "overlap": 64,
+        "temporal_size": 64,
+        "temporal_overlap": 8,
+        "pixels": [
+          "12",
+          0
+        ],
+        "vae": [
+          "1",
+          2
+        ]
+      },
+      "class_type": "VAEEncodeTiled",
+      "_meta": {
+        "title": "VAE 編碼（分割區塊）"
+      }
+    },
+    "14": {
+      "inputs": {
+        "seed": 209600956272174,
+        "steps": 20,
+        "cfg": 6.4,
+        "sampler_name": "euler",
+        "scheduler": "karras",
+        "denoise": 0.15,
+        "model": [
+          "1",
+          0
+        ],
+        "positive": [
+          "3",
+          0
+        ],
+        "negative": [
+          "4",
+          0
+        ],
+        "latent_image": [
+          "13",
+          0
+        ]
+      },
+      "class_type": "KSampler",
+      "_meta": {
+        "title": "KSampler"
+      }
+    },
+    "21": {
+      "inputs": {
+        "artist_tags": "",
+        "extra_text": [
+          "23",
+          0
+        ],
+        "separator": ", ",
+        "打开画师选择器": null
+      },
+      "class_type": "AnimaArtistTagSelectorPlus",
+      "_meta": {
+        "title": "Anima Artist Tag Selector+"
+      }
+    },
+    "22": {
+      "inputs": {
+        "character_tags": "",
+        "extra_text": "",
+        "separator": ", ",
+        "打开角色选择器": null
+      },
+      "class_type": "AnimaCharacterTagSelectorPlus",
+      "_meta": {
+        "title": "Anima Character Tag Selector+"
+      }
+    },
+    "23": {
+      "inputs": {
+        "clothing_tags": "",
+        "extra_text": [
+          "22",
+          0
+        ],
+        "separator": ", ",
+        "打开服装选择器": null
+      },
+      "class_type": "AnimaClothingTagSelectorPlus",
+      "_meta": {
+        "title": "Anima Clothing Tag Selector+"
+      }
+    },
+    "33": {
+      "inputs": {
+        "lora_name": "SDXL\\style\\Asou_Artist_-_Illustrious.safetensors",
+        "strength_model": 0.8,
+        "strength_clip": 1,
+        "model": [
+          "1",
+          0
+        ],
+        "clip": [
+          "1",
+          1
+        ]
+      },
+      "class_type": "LoraLoader",
+      "_meta": {
+        "title": "載入 LoRA"
+      }
+    },
+    "34": {
+      "inputs": {
+        "images": [
+          "9",
+          0
+        ]
+      },
+      "class_type": "PreviewImage",
+      "_meta": {
+        "title": "預覽圖片"
+      }
+    },
+    "51": {
+      "inputs": {
+        "text1": "1girl, 1boy, hetero, sex, vaginal, girl on top, cowgirl position, straddling, sitting on person, lying, on back, penis in pussy, kissing, french kiss, grabbing another's breast, breast hold, hand on own stomach, nipples, indoors, room, on floor, carpet, low table, paper, blinds, window, sunset, evening, orange light, dim lighting, cowboy shot, sweat, blush, ",
+        "text2": "asahina mafuyu, project sekai, nightcord at 25:00, 1girl, purple hair, long hair, straight hair, hair between eyes, purple eyes, sailor dress, serafuku, sailor collar, pleated skirt, thighhighs, black thighhighs, blush, sweat, parted lips, half-closed eyes, ",
+        "text3": [
+          "21",
+          0
+        ],
+        "text4": "",
+        "text5": "",
+        "text6": ""
+      },
+      "class_type": "TextCombinerSix",
+      "_meta": {
+        "title": "prompt combiner"
+      }
+    }
+  },
+  "parameters": [
+    {
+      "id": "8f57717f-34be-4d73-aa23-dc9385fd95c1",
+      "name": "prompt",
+      "label": "正向提示词（主體）",
+      "type": "string",
+      "nodeId": "51",
+      "inputKey": "text1",
+      "default": "1girl, 1boy, hetero, sex, vaginal, girl on top, cowgirl position, straddling, sitting on person, lying, on back, penis in pussy, kissing, french kiss, grabbing another's breast, breast hold, hand on own stomach, nipples, indoors, room, on floor, carpet, low table, paper, blinds, window, sunset, evening, orange light, dim lighting, cowboy shot, sweat, blush, "
+    },
+    {
+      "id": "8c9a4d53-545d-43db-8492-6fe1d1a6ec1e",
+      "name": "prompt_character",
+      "label": "角色／附加 tags",
+      "type": "string",
+      "nodeId": "51",
+      "inputKey": "text2",
+      "default": "asahina mafuyu, project sekai, nightcord at 25:00, 1girl, purple hair, long hair, straight hair, hair between eyes, purple eyes, sailor dress, serafuku, sailor collar, pleated skirt, thighhighs, black thighhighs, blush, sweat, parted lips, half-closed eyes, "
+    },
+    {
+      "id": "26776c18-6b8e-4957-8f43-0f08957e0e14",
+      "name": "negative_prompt",
+      "label": "负向提示词",
+      "type": "string",
+      "nodeId": "4",
+      "inputKey": "text",
+      "default": "worst quality,low quality,bad anatomy,bad hands,multiple views,2koma,4koma,watermark"
+    },
+    {
+      "id": "647d6750-edb3-4478-a6cc-2fd2bd42d3f8",
+      "name": "width",
+      "label": "宽度",
+      "type": "number",
+      "nodeId": "6",
+      "inputKey": "width",
+      "default": 1024,
+      "numberKind": "int",
+      "min": 16,
+      "max": 16384,
+      "step": 8
+    },
+    {
+      "id": "afff232b-08bb-4bfc-8e8e-52595f3851c5",
+      "name": "height",
+      "label": "高度",
+      "type": "number",
+      "nodeId": "6",
+      "inputKey": "height",
+      "default": 1536,
+      "numberKind": "int",
+      "min": 16,
+      "max": 16384,
+      "step": 8
+    },
+    {
+      "id": "0edaa301-ee1d-46df-a71c-e8164144d363",
+      "name": "steps",
+      "label": "采样步数",
+      "type": "number",
+      "nodeId": "5",
+      "inputKey": "steps",
+      "default": 28,
+      "numberKind": "int",
+      "min": 1,
+      "max": 10000
+    }
+  ]
+}

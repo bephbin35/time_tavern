@@ -689,6 +689,28 @@ const ENV_FIELD_GROUPS = [
         help: "選 ComfyUI 時不需要 NOVELAI_API_TOKEN，改為連線下方的 Base URL。"
       },
       {
+        key: "COMFYUI_WORKFLOW",
+        label: "出圖工作流",
+        type: "select",
+        options: [
+          ["sdxl0815", "sdxl0815（SDXL 動漫，放大到 2048×3072）"],
+          ["anima", "anima（Anima／Qwen 文字編碼，904×1600）"],
+          ["krea2", "krea2（Krea 2，8 步快速）"],
+          ["builtin", "builtin（內建簡單工作流，用下方模型檔名）"]
+        ],
+        help: "對應預設資料夾 defaults/comfyui-workflows 內的 JSON；參數會自動套用。"
+      },
+      {
+        key: "COMFYUI_PARAM_MODE",
+        label: "參數來源",
+        type: "select",
+        options: [
+          ["workflow", "工作流預設（只換提示詞與種子）"],
+          ["settings", "對話設定（尺寸／步數／CFG 也套用）"]
+        ],
+        help: "工作流預設模式保留每個模型調好的尺寸與步數；對話設定模式改用角色卡圖片設定的值。"
+      },
+      {
         key: "COMFYUI_BASE_URL",
         label: "ComfyUI Base URL",
         type: "text",

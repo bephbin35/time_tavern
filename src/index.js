@@ -3898,11 +3898,19 @@ async function fetchNovelAiJson(pathname, options = {}) {
 
 async function getComfyUiStatus() {
   const endpoint = getComfyUiBaseUrl();
+  const workflowName = getComfyUiWorkflowName();
+  const preset = workflowName && workflowName !== "builtin"
+    ? loadComfyUiWorkflowPreset(workflowName)
+    : null;
   const status = {
     configured: true,
     provider: "comfyui",
     endpoint,
-    checkpoint: getComfyUiCheckpoint(),
+    workflow: preset ? safeText(preset.name || workflowName) : "builtin",
+    paramMode: getComfyUiParamMode(),
+    checkpoint: preset
+      ? (getComfyUiWorkflowCheckpoint(preset.workflow) || getComfyUiCheckpoint())
+      : getComfyUiCheckpoint(),
     ok: false
   };
   try {
@@ -4816,9 +4824,12 @@ async function waitForComfyUiResult(promptId, baseUrl = getComfyUiBaseUrl(), tim
     if (!entry) {
       continue;
     }
-    const files = Object.values(entry.outputs || {})
+    const allFiles = Object.values(entry.outputs || {})
       .flatMap((output) => (Array.isArray(output?.images) ? output.images : []))
       .filter((file) => safeText(file?.filename));
+    // PreviewImage 與 SaveImage 會產生同一張圖；只取正式輸出，避免重複回傳。
+    const savedFiles = allFiles.filter((file) => (safeText(file?.type) || "output") === "output");
+    const files = savedFiles.length > 0 ? savedFiles : allFiles;
     if (files.length > 0) {
       return files;
     }
@@ -4839,9 +4850,222 @@ async function waitForComfyUiResult(promptId, baseUrl = getComfyUiBaseUrl(), tim
     : `ComfyUI 在 ${Math.round(timeoutMs / 1000)} 秒內沒有完成出圖。`);
 }
 
+const COMFYUI_WORKFLOW_PRESET_CACHE = new Map();
+
+function getComfyUiWorkflowDir() {
+  return path.join(__dirname, "..", "defaults", "comfyui-workflows");
+}
+
+function getComfyUiWorkflowName() {
+  return normalizePlainText(envFirstText(["COMFYUI_WORKFLOW"], "sdxl0815")).toLowerCase() || "builtin";
+}
+
+function getComfyUiParamMode() {
+  return normalizePlainText(envFirstText(["COMFYUI_PARAM_MODE"], "workflow")).toLowerCase() === "settings"
+    ? "settings"
+    : "workflow";
+}
+
+function loadComfyUiWorkflowPreset(name = "") {
+  const key = safeText(name).toLowerCase();
+  if (!key) {
+    return null;
+  }
+  if (COMFYUI_WORKFLOW_PRESET_CACHE.has(key)) {
+    return COMFYUI_WORKFLOW_PRESET_CACHE.get(key);
+  }
+  const candidates = [
+    path.isAbsolute(name) ? name : "",
+    path.join(getComfyUiWorkflowDir(), `${key}.json`)
+  ].filter(Boolean);
+  let preset = null;
+  for (const file of candidates) {
+    try {
+      if (!fs.existsSync(file)) {
+        continue;
+      }
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (parsed && parsed.workflow && typeof parsed.workflow === "object") {
+        preset = parsed;
+        break;
+      }
+    } catch (error) {
+      console.warn(`ComfyUI 工作流讀取失敗（${file}）：${safeText(error?.message) || error}`);
+    }
+  }
+  COMFYUI_WORKFLOW_PRESET_CACHE.set(key, preset);
+  return preset;
+}
+
+function comfyUiAspectRatio(width, height) {
+  const ratios = [
+    ["21:9 (Ultrawide)", 21 / 9],
+    ["16:9 (Widescreen)", 16 / 9],
+    ["9:16 (Portrait Widescreen)", 9 / 16],
+    ["3:2 (Photo)", 3 / 2],
+    ["2:3 (Portrait Photo)", 2 / 3],
+    ["4:3 (Standard)", 4 / 3],
+    ["3:4 (Portrait Standard)", 3 / 4],
+    ["1:1 (Square)", 1]
+  ];
+  const target = Math.max(0.01, Number(width) || 1) / Math.max(1, Number(height) || 1);
+  let best = ratios[ratios.length - 1];
+  let bestDelta = Infinity;
+  for (const item of ratios) {
+    const delta = Math.abs(Math.log(item[1]) - Math.log(target));
+    if (delta < bestDelta) {
+      bestDelta = delta;
+      best = item;
+    }
+  }
+  return best[0];
+}
+
+function buildComfyUiParamValues(settings = {}) {
+  const mode = getComfyUiParamMode();
+  const values = {
+    prompt: normalizePlainText(settings.prompt),
+    // time_tavern 沒有角色分段；清空工作流內的示範角色，避免每張都套同一個角色。
+    prompt_character: "",
+    seed: Number(settings.seed)
+  };
+  const negativePrompt = normalizePlainText(settings.negativePrompt);
+  if (negativePrompt) {
+    values.negative_prompt = negativePrompt;
+  }
+  if (mode === "settings") {
+    values.width = normalizeComfyUiDimension(settings.width, 832);
+    values.height = normalizeComfyUiDimension(settings.height, 1216);
+    values.steps = clampInteger(settings.steps, 28, 1, 60);
+    values.cfg = clampNumber(settings.scale, 6, 1, 20);
+    values.sampler_name = normalizeComfyUiSampler(settings.sampler);
+    values.aspect_ratio = comfyUiAspectRatio(values.width, values.height);
+  }
+  return { values, mode };
+}
+
+function applyComfyUiWorkflowPreset(preset = {}, settings = {}) {
+  const workflow = cloneData(preset.workflow || {}, {});
+  const defs = Array.isArray(preset.parameters) ? preset.parameters : [];
+  const { values, mode } = buildComfyUiParamValues(settings);
+  const overridden = new Set();
+  for (const def of defs) {
+    const paramName = safeText(def?.name);
+    const nodeId = safeText(def?.nodeId);
+    const inputKey = safeText(def?.inputKey);
+    if (!paramName || !nodeId || !inputKey) {
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(values, paramName)) {
+      continue;
+    }
+    const node = workflow[nodeId];
+    if (!node || !node.inputs || typeof node.inputs !== "object") {
+      continue;
+    }
+    node.inputs[inputKey] = values[paramName];
+    overridden.add(`${nodeId}.${inputKey}`);
+  }
+  const batchSize = clampInteger(settings.samples, 1, 1, 4);
+  if (batchSize > 1) {
+    for (const node of Object.values(workflow)) {
+      if (node?.class_type === "EmptyLatentImage" && node.inputs) {
+        node.inputs.batch_size = batchSize;
+      }
+    }
+  }
+  const baseSeed = Number(values.seed);
+  const seedStart = Number.isFinite(baseSeed) && baseSeed >= 0
+    ? Math.floor(baseSeed) >>> 0
+    : Math.floor(Math.random() * 0xffffffff) >>> 0;
+  let seedIndex = 0;
+  for (const [nodeId, node] of Object.entries(workflow)) {
+    if (!String(node?.class_type || "").startsWith("KSampler")) {
+      continue;
+    }
+    if (!node.inputs || overridden.has(`${nodeId}.seed`)) {
+      continue;
+    }
+    node.inputs.seed = (seedStart + seedIndex * 7) >>> 0;
+    seedIndex += 1;
+  }
+  return { workflow, mode };
+}
+
+function getComfyUiWorkflowCheckpoint(workflow = {}) {
+  for (const node of Object.values(workflow || {})) {
+    if (node?.class_type === "CheckpointLoaderSimple" && node.inputs?.ckpt_name) {
+      return safeText(node.inputs.ckpt_name);
+    }
+    if (node?.class_type === "UNETLoader" && node.inputs?.unet_name) {
+      return safeText(node.inputs.unet_name);
+    }
+  }
+  return "";
+}
+
+function getComfyUiNegativeText(workflow = {}) {
+  for (const node of Object.values(workflow || {})) {
+    if (!String(node?.class_type || "").startsWith("KSampler")) {
+      continue;
+    }
+    const ref = Array.isArray(node.inputs?.negative) ? node.inputs.negative : null;
+    const target = ref ? workflow[safeText(ref[0])] : null;
+    if (target?.inputs?.text) {
+      return safeText(target.inputs.text);
+    }
+  }
+  return "";
+}
+
+function summarizeComfyUiWorkflow(workflow = {}) {
+  const summary = {
+    seed: null,
+    steps: null,
+    cfg: null,
+    sampler: "",
+    width: null,
+    height: null,
+    negativePrompt: getComfyUiNegativeText(workflow)
+  };
+  for (const node of Object.values(workflow || {})) {
+    if (String(node?.class_type || "").startsWith("KSampler") && node.inputs) {
+      if (summary.seed === null && typeof node.inputs.seed === "number") {
+        summary.seed = node.inputs.seed;
+      }
+      if (summary.steps === null && typeof node.inputs.steps === "number") {
+        summary.steps = node.inputs.steps;
+      }
+      if (summary.cfg === null && typeof node.inputs.cfg === "number") {
+        summary.cfg = node.inputs.cfg;
+      }
+      if (!summary.sampler) {
+        summary.sampler = safeText(node.inputs.sampler_name);
+      }
+    }
+    if (node?.class_type === "EmptyLatentImage" && node.inputs) {
+      // 尺寸可能是連到其他節點的連結陣列（例如 ResolutionSelector），那不是實際像素值。
+      if (summary.width === null && typeof node.inputs.width === "number") {
+        summary.width = node.inputs.width;
+      }
+      if (summary.height === null && typeof node.inputs.height === "number") {
+        summary.height = node.inputs.height;
+      }
+    }
+  }
+  return summary;
+}
+
 async function generateComfyUiImages({ settings = {} } = {}) {
   const base = getComfyUiBaseUrl();
-  const workflow = buildComfyUiTxt2ImgWorkflow(settings);
+  const workflowName = getComfyUiWorkflowName();
+  const preset = workflowName && workflowName !== "builtin"
+    ? loadComfyUiWorkflowPreset(workflowName)
+    : null;
+  const resolved = preset
+    ? applyComfyUiWorkflowPreset(preset, settings)
+    : { workflow: buildComfyUiTxt2ImgWorkflow(settings), mode: "builtin" };
+  const workflow = resolved.workflow;
   const timeoutMs = getComfyUiTimeoutMs();
   const clientId = `time-tavern-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   let submitResponse;
@@ -4864,6 +5088,7 @@ async function generateComfyUiImages({ settings = {} } = {}) {
     throw new Error("ComfyUI 沒有回傳 prompt_id。");
   }
   const files = await waitForComfyUiResult(promptId, base, timeoutMs);
+  const summary = summarizeComfyUiWorkflow(workflow);
   const images = [];
   for (const [index, file] of files.entries()) {
     const query = new URLSearchParams({
@@ -4884,15 +5109,17 @@ async function generateComfyUiImages({ settings = {} } = {}) {
       dataUrl: `data:${mimeType};base64,${buffer.toString("base64")}`,
       metadata: {
         provider: "comfyui",
-        checkpoint: getComfyUiCheckpoint(),
+        workflow: preset ? safeText(preset.name || workflowName) : "builtin",
+        paramMode: resolved.mode,
+        checkpoint: getComfyUiWorkflowCheckpoint(workflow) || getComfyUiCheckpoint(),
         prompt: safeText(settings.prompt),
-        negativePrompt: safeText(workflow["7"].inputs.text),
-        seed: workflow["3"].inputs.seed,
-        steps: workflow["3"].inputs.steps,
-        cfg: workflow["3"].inputs.cfg,
-        width: workflow["5"].inputs.width,
-        height: workflow["5"].inputs.height,
-        sampler: workflow["3"].inputs.sampler_name,
+        negativePrompt: summary.negativePrompt,
+        seed: summary.seed,
+        steps: summary.steps,
+        cfg: summary.cfg,
+        width: summary.width,
+        height: summary.height,
+        sampler: summary.sampler,
         promptId
       }
     });
