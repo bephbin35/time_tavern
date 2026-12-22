@@ -1,5 +1,5 @@
 {
-  "id": "a709cd9e-c592-44fb-8ad2-3cdd47deee25",
+  "id": "7a886b0f-26dd-4893-84fa-ee6442d4a94b",
   "name": "sdxl0815",
   "description": "",
   "workflow": {
@@ -43,7 +43,7 @@
     },
     "4": {
       "inputs": {
-        "text": "worst quality,low quality,bad anatomy,bad hands,multiple views,2koma,4koma,watermark",
+        "text": "worst quality, low quality, score_1, score_2, score_3, artist name, shiny skin, extra hands, multiple hands, bad hands, mismatched irises, extra ears",
         "clip": [
           "2",
           0
@@ -56,7 +56,7 @@
     },
     "5": {
       "inputs": {
-        "seed": 355606591300618,
+        "seed": 3846568109,
         "steps": 28,
         "cfg": 4.5,
         "sampler_name": "euler_ancestral",
@@ -207,7 +207,7 @@
     },
     "14": {
       "inputs": {
-        "seed": 209600956272174,
+        "seed": 3846568116,
         "steps": 20,
         "cfg": 6.4,
         "sampler_name": "euler",
@@ -235,53 +235,11 @@
         "title": "KSampler"
       }
     },
-    "21": {
-      "inputs": {
-        "artist_tags": "",
-        "extra_text": [
-          "23",
-          0
-        ],
-        "separator": ", ",
-        "打开画师选择器": null
-      },
-      "class_type": "AnimaArtistTagSelectorPlus",
-      "_meta": {
-        "title": "Anima Artist Tag Selector+"
-      }
-    },
-    "22": {
-      "inputs": {
-        "character_tags": "",
-        "extra_text": "",
-        "separator": ", ",
-        "打开角色选择器": null
-      },
-      "class_type": "AnimaCharacterTagSelectorPlus",
-      "_meta": {
-        "title": "Anima Character Tag Selector+"
-      }
-    },
-    "23": {
-      "inputs": {
-        "clothing_tags": "",
-        "extra_text": [
-          "22",
-          0
-        ],
-        "separator": ", ",
-        "打开服装选择器": null
-      },
-      "class_type": "AnimaClothingTagSelectorPlus",
-      "_meta": {
-        "title": "Anima Clothing Tag Selector+"
-      }
-    },
     "33": {
       "inputs": {
         "lora_name": "SDXL\\style\\Asou_Artist_-_Illustrious.safetensors",
         "strength_model": 0.8,
-        "strength_clip": 1,
+        "strength_clip": 0.8,
         "model": [
           "1",
           0
@@ -310,12 +268,9 @@
     },
     "51": {
       "inputs": {
-        "text1": "1girl, 1boy, hetero, sex, vaginal, girl on top, cowgirl position, straddling, sitting on person, lying, on back, penis in pussy, kissing, french kiss, grabbing another's breast, breast hold, hand on own stomach, nipples, indoors, room, on floor, carpet, low table, paper, blinds, window, sunset, evening, orange light, dim lighting, cowboy shot, sweat, blush, ",
-        "text2": "asahina mafuyu, project sekai, nightcord at 25:00, 1girl, purple hair, long hair, straight hair, hair between eyes, purple eyes, sailor dress, serafuku, sailor collar, pleated skirt, thighhighs, black thighhighs, blush, sweat, parted lips, half-closed eyes, ",
-        "text3": [
-          "21",
-          0
-        ],
+        "text1": "Kita Ikuyo, 1girl, 1boy, hetero, red hair, medium hair, yellow eyes, cowboy shot, from below, nude, nipples, navel, , nude male, penis, sex, vaginal, cowgirl position, straddling, defloration,  looking at viewer, blush, half-closed eyes, open mouth, indoors, bedroom, bed, night, warm lighting",
+        "text2": "",
+        "text3": "",
         "text4": "",
         "text5": "",
         "text6": ""
@@ -328,69 +283,69 @@
   },
   "parameters": [
     {
-      "id": "8f57717f-34be-4d73-aa23-dc9385fd95c1",
+      "id": "57dd1f0e-ccb3-4cee-97da-22be8408158e",
       "name": "prompt",
       "label": "正向提示词（主體）",
       "type": "string",
       "nodeId": "51",
       "inputKey": "text1",
-      "default": "1girl, 1boy, hetero, sex, vaginal, girl on top, cowgirl position, straddling, sitting on person, lying, on back, penis in pussy, kissing, french kiss, grabbing another's breast, breast hold, hand on own stomach, nipples, indoors, room, on floor, carpet, low table, paper, blinds, window, sunset, evening, orange light, dim lighting, cowboy shot, sweat, blush, "
+      "default": "Kita Ikuyo, 1girl, 1boy, hetero, red hair, medium hair, yellow eyes, cowboy shot, from below, nude, nipples, navel, , nude male, penis, sex, vaginal, cowgirl position, straddling, defloration,  looking at viewer, blush, half-closed eyes, open mouth, indoors, bedroom, bed, night, warm lighting"
     },
     {
-      "id": "8c9a4d53-545d-43db-8492-6fe1d1a6ec1e",
+      "id": "12da8db4-05ef-4e26-bee3-54f1cf622171",
       "name": "prompt_character",
       "label": "角色／附加 tags",
       "type": "string",
       "nodeId": "51",
       "inputKey": "text2",
-      "default": "asahina mafuyu, project sekai, nightcord at 25:00, 1girl, purple hair, long hair, straight hair, hair between eyes, purple eyes, sailor dress, serafuku, sailor collar, pleated skirt, thighhighs, black thighhighs, blush, sweat, parted lips, half-closed eyes, "
+      "default": ""
     },
     {
-      "id": "26776c18-6b8e-4957-8f43-0f08957e0e14",
+      "id": "8f7d90b0-34d1-40a1-bfbb-5df4c6204ca2",
       "name": "negative_prompt",
       "label": "负向提示词",
       "type": "string",
       "nodeId": "4",
       "inputKey": "text",
-      "default": "worst quality,low quality,bad anatomy,bad hands,multiple views,2koma,4koma,watermark"
+      "default": "worst quality, low quality, score_1, score_2, score_3, artist name, shiny skin, extra hands, multiple hands, bad hands, mismatched irises, extra ears"
     },
     {
-      "id": "647d6750-edb3-4478-a6cc-2fd2bd42d3f8",
+      "id": "574f18f1-023f-45d9-be87-80232e8700a8",
       "name": "width",
       "label": "宽度",
       "type": "number",
       "nodeId": "6",
       "inputKey": "width",
-      "default": 1024,
       "numberKind": "int",
       "min": 16,
       "max": 16384,
-      "step": 8
+      "step": 8,
+      "default": 1024
     },
     {
-      "id": "afff232b-08bb-4bfc-8e8e-52595f3851c5",
+      "id": "730f1433-8eda-4b31-97dc-2ef830e1cd90",
       "name": "height",
       "label": "高度",
       "type": "number",
       "nodeId": "6",
       "inputKey": "height",
-      "default": 1536,
       "numberKind": "int",
       "min": 16,
       "max": 16384,
-      "step": 8
+      "step": 8,
+      "default": 1536
     },
     {
-      "id": "0edaa301-ee1d-46df-a71c-e8164144d363",
+      "id": "ccdfeff4-7507-4d4c-8845-e2c0ed2704bf",
       "name": "steps",
       "label": "采样步数",
       "type": "number",
       "nodeId": "5",
       "inputKey": "steps",
-      "default": 28,
       "numberKind": "int",
       "min": 1,
-      "max": 10000
+      "max": 10000,
+      "default": 28
     }
   ]
 }
