@@ -276,7 +276,10 @@ async function runTest() {
       body: JSON.stringify({
         name: payload.name,
         prompt,
-        seed: el.testSeed.value === "" ? undefined : Number(el.testSeed.value)
+        seed: el.testSeed.value === "" ? undefined : Number(el.testSeed.value),
+        loras: collectLoras(),
+        params: collectParams(),
+        loraPrompt: el.loraPrompt ? el.loraPrompt.value : ""
       })
     });
     for (const image of data.images || []) {

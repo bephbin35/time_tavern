@@ -5486,12 +5486,12 @@ function summarizeComfyUiWorkflow(workflow = {}) {
   return summary;
 }
 
-async function generateComfyUiImages({ settings = {}, presetName = "" } = {}) {
+async function generateComfyUiImages({ settings = {}, presetName = "", presetOverride = null } = {}) {
   const base = getComfyUiBaseUrl();
   const workflowName = safeText(presetName).toLowerCase() || getComfyUiWorkflowName();
-  const preset = workflowName && workflowName !== "builtin"
+  const preset = presetOverride || (workflowName && workflowName !== "builtin"
     ? loadComfyUiWorkflowPreset(workflowName)
-    : null;
+    : null);
   // 工作流層級的固定前綴（LoRA 觸發詞、畫風詞）每次出圖都自動帶上。
   const loraPrompt = safeText(preset?.loraPrompt);
   const basePrompt = safeText(settings.prompt);
@@ -13722,13 +13722,30 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { error: "請輸入測試用 prompt。" });
         return;
       }
+      const basePreset = presetName && presetName !== "builtin"
+        ? loadComfyUiWorkflowPreset(presetName)
+        : null;
+      let presetOverride = null;
+      if (basePreset) {
+        presetOverride = cloneData(basePreset, {});
+        if (Array.isArray(body.loras)) {
+          applyComfyUiLoraSlots(presetOverride.workflow, body.loras);
+        }
+        if (Array.isArray(body.params)) {
+          applyComfyUiParamSlots(presetOverride.workflow, presetOverride, body.params);
+        }
+        if (typeof body.loraPrompt === "string") {
+          presetOverride.loraPrompt = safeText(body.loraPrompt);
+        }
+      }
       const result = await generateComfyUiImages({
         settings: {
           prompt,
           negativePrompt: safeText(body.negativePrompt),
           seed: Number(body.seed) || undefined
         },
-        presetName
+        presetName,
+        presetOverride
       });
       sendJson(res, 200, {
         workflow: presetName,
