@@ -1,12 +1,16 @@
 import {
   ActionRowBuilder,
   ButtonBuilder,
-  ButtonStyle
+  ButtonStyle,
+  StringSelectMenuBuilder
 } from "discord.js";
 import { localizeSystemText } from "./ui-language.js";
 
 const ROLE_CARD_BROWSER_PREFIX = "role_card_browser:";
 const ROLE_CARD_PREVIEW_LIMIT = 1100;
+const ROLE_CARD_SELECT_OPTION_LIMIT = 25;
+const ROLE_CARD_SELECT_CARD_PREFIX = `${ROLE_CARD_BROWSER_PREFIX}select_card`;
+const ROLE_CARD_SELECT_OPENING_PREFIX = `${ROLE_CARD_BROWSER_PREFIX}select_opening:`;
 
 function safeText(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -60,12 +64,13 @@ function getRoleCardOpenings(card = {}) {
   const entries = (Array.isArray(card?.openingDialogues) ? card.openingDialogues : [])
     .map((entry, index) => ({
       id: safeText(entry?.id) || `opening_${index + 1}`,
+      name: safeText(entry?.name) || `開場 ${index + 1}`,
       content: safeText(entry?.content || entry?.text)
     }))
     .filter((entry) => entry.content);
   const fallback = safeText(card?.openingDialogue);
   if (fallback && !entries.some((entry) => entry.content === fallback)) {
-    entries.unshift({ id: "opening_primary", content: fallback });
+    entries.unshift({ id: "opening_primary", name: "開場 1", content: fallback });
   }
   return entries;
 }
@@ -98,6 +103,19 @@ export function parseDiscordRoleCardBrowserCustomId(customId = "") {
   const cardNumber = match ? normalizeDiscordRoleCardNumber(match[1]) : null;
   const openingNumber = match ? normalizeDiscordRoleCardNumber(match[2]) : null;
   return cardNumber && openingNumber ? { cardNumber, openingNumber } : null;
+}
+
+export function parseDiscordRoleCardBrowserSelectCustomId(customId = "") {
+  const raw = safeText(customId);
+  if (new RegExp(`^${ROLE_CARD_SELECT_CARD_PREFIX}(?::\\d+)?$`, "u").test(raw)) {
+    return { kind: "card", cardNumber: 0 };
+  }
+  const openingMatch = raw.match(/^role_card_browser:select_opening:(\d+)$/u);
+  if (!openingMatch) {
+    return null;
+  }
+  const cardNumber = normalizeDiscordRoleCardNumber(openingMatch[1]);
+  return cardNumber ? { kind: "opening", cardNumber } : null;
 }
 
 export function buildDiscordRoleCardBrowserPayload(
@@ -150,6 +168,69 @@ export function buildDiscordRoleCardBrowserPayload(
     "",
     `${text("使用")} \`${startCommand}\` ${text("開始這張角色卡。")}`
   ].join("\n");
+  const selectRows = [];
+  const cardChunkCount = Math.ceil(cards.length / ROLE_CARD_SELECT_OPTION_LIMIT);
+  const showOpeningSelect = openings.length > 1;
+  const maxCardSelectRows = Math.max(1, 5 - 1 - (showOpeningSelect ? 1 : 0));
+  const cardRanges = [];
+  if (cardChunkCount <= maxCardSelectRows) {
+    for (let start = 0; start < cards.length; start += ROLE_CARD_SELECT_OPTION_LIMIT) {
+      cardRanges.push([start, Math.min(cards.length, start + ROLE_CARD_SELECT_OPTION_LIMIT)]);
+    }
+  } else {
+    const start = Math.max(
+      0,
+      Math.min(cards.length - ROLE_CARD_SELECT_OPTION_LIMIT, number - 1 - Math.floor(ROLE_CARD_SELECT_OPTION_LIMIT / 2))
+    );
+    cardRanges.push([start, start + ROLE_CARD_SELECT_OPTION_LIMIT]);
+  }
+  for (const [start, end] of cardRanges) {
+    const options = cards.slice(start, end).map((item, offset) => {
+      const optionNumber = start + offset + 1;
+      const name = safeText(item?.name) ? text(safeText(item.name)) : text("未命名角色卡");
+      const description = `${formatRoleCardMode(item?.mode, language)}${optionNumber === number ? ` · ${text("目前檢視")}` : ""}`;
+      return {
+        label: `${optionNumber}. ${name}`.slice(0, 100),
+        value: String(optionNumber),
+        description: description.slice(0, 100),
+        default: optionNumber === number
+      };
+    });
+    const cardMenu = new StringSelectMenuBuilder()
+      .setCustomId(cards.length > ROLE_CARD_SELECT_OPTION_LIMIT ? `${ROLE_CARD_SELECT_CARD_PREFIX}:${start}` : ROLE_CARD_SELECT_CARD_PREFIX)
+      .setPlaceholder(
+        cards.length > ROLE_CARD_SELECT_OPTION_LIMIT
+          ? text(`選擇角色卡（${start + 1}–${end} / ${cards.length}）`)
+          : text("選擇角色卡")
+      )
+      .addOptions(options);
+    selectRows.push(new ActionRowBuilder().addComponents(cardMenu));
+  }
+  if (showOpeningSelect) {
+    const openingStart = openings.length > ROLE_CARD_SELECT_OPTION_LIMIT
+      ? Math.max(
+        0,
+        Math.min(openings.length - ROLE_CARD_SELECT_OPTION_LIMIT, openingNumber - 1 - Math.floor(ROLE_CARD_SELECT_OPTION_LIMIT / 2))
+      )
+      : 0;
+    const openingOptions = openings
+      .slice(openingStart, openingStart + ROLE_CARD_SELECT_OPTION_LIMIT)
+      .map((entry, offset) => {
+        const optionNumber = openingStart + offset + 1;
+        const preview = safeText(entry.content).replace(/\s+/gu, " ");
+        return {
+          label: `${optionNumber}. ${safeText(entry.name) || text("開場")}`.slice(0, 100),
+          value: String(optionNumber),
+          description: preview.slice(0, 100) || text("（空白）"),
+          default: optionNumber === openingNumber
+        };
+      });
+    const openingMenu = new StringSelectMenuBuilder()
+      .setCustomId(`${ROLE_CARD_SELECT_OPENING_PREFIX}${number}`)
+      .setPlaceholder(text("選擇開場"))
+      .addOptions(openingOptions);
+    selectRows.push(new ActionRowBuilder().addComponents(openingMenu));
+  }
   const controls = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`${ROLE_CARD_BROWSER_PREFIX}${previousCardNumber}:${previousCardOpeningNumber}:previous_card`)
@@ -175,7 +256,7 @@ export function buildDiscordRoleCardBrowserPayload(
 
   return {
     content,
-    components: [controls],
+    components: [...selectRows, controls],
     allowedMentions: { parse: [] }
   };
 }

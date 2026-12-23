@@ -132,6 +132,7 @@ const el = {
   sessionPreviewActions: document.getElementById("sessionPreviewActions"),
   sessionPreviewHistoryEdgeBtn: document.getElementById("sessionPreviewHistoryEdgeBtn"),
   loadSessionPreviewBtn: document.getElementById("loadSessionPreviewBtn"),
+  exportSessionPreviewBtn: document.getElementById("exportSessionPreviewBtn"),
   deleteSessionPreviewBtn: document.getElementById("deleteSessionPreviewBtn"),
   sessionPickerPrevBtn: document.getElementById("sessionPickerPrevBtn"),
   sessionPickerNextBtn: document.getElementById("sessionPickerNextBtn"),
@@ -5405,6 +5406,27 @@ async function deleteSession(session) {
   }
 }
 
+function createSessionExportFileName(name = "") {
+  const safeName = String(name || "對話存檔").replace(/[\\/:*?"<>|]/gu, "_").trim().slice(0, 80) || "對話存檔";
+  const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
+  return `time-tavern-session-${safeName}-${stamp}.json`;
+}
+
+async function exportSession(session) {
+  if (!session?.id) {
+    showToast("請先選擇要匯出的存檔", "error");
+    return;
+  }
+  try {
+    const payload = await request(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "GET" });
+    const detail = payload?.session || session;
+    downloadGlobalSettingsFile(`${JSON.stringify(detail, null, 2)}\n`, createSessionExportFileName(detail.name));
+    showToast("已匯出對話存檔");
+  } catch (error) {
+    showToast(error.message || "對話存檔匯出失敗", "error");
+  }
+}
+
 function getActiveRoleCardFromState(state = appState) {
   return (state?.roleCards || []).find((card) => card.id === state?.activeRoleCardId) || null;
 }
@@ -9667,6 +9689,13 @@ function bindEvents() {
     el.loadSessionPreviewBtn.addEventListener("click", () => {
       if (selectedSessionPreview) {
         void loadSession(selectedSessionPreview);
+      }
+    });
+  }
+  if (el.exportSessionPreviewBtn) {
+    el.exportSessionPreviewBtn.addEventListener("click", () => {
+      if (selectedSessionPreview) {
+        void exportSession(selectedSessionPreview);
       }
     });
   }

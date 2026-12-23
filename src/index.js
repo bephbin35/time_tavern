@@ -65,7 +65,8 @@ import {
   getInitialDiscordOpeningNumber,
   getInitialDiscordRoleCardNumber,
   normalizeDiscordRoleCardNumber,
-  parseDiscordRoleCardBrowserCustomId
+  parseDiscordRoleCardBrowserCustomId,
+  parseDiscordRoleCardBrowserSelectCustomId
 } from "./discord-role-card-browser.js";
 import {
   buildDiscordGuildWelcomeMessage,
@@ -15543,6 +15544,25 @@ async function handleDiscordRoleCardBrowserButton(interaction) {
   return true;
 }
 
+async function handleDiscordRoleCardBrowserSelect(interaction) {
+  const target = parseDiscordRoleCardBrowserSelectCustomId(interaction.customId);
+  if (!target) {
+    return false;
+  }
+  const selectedValue = Array.isArray(interaction.values) ? safeText(interaction.values[0]) : "";
+  const payload = await withStateLock(() => {
+    const cardNumber = target.kind === "opening"
+      ? target.cardNumber
+      : (normalizeDiscordRoleCardNumber(selectedValue) || 1);
+    const openingNumber = target.kind === "opening"
+      ? (normalizeDiscordRoleCardNumber(selectedValue) || 1)
+      : getInitialDiscordOpeningNumber(state, cardNumber);
+    return buildDiscordRoleCardBrowserPayload(state, cardNumber, openingNumber, getUiLanguage());
+  }, getDiscordConversationContextOptions(interaction));
+  await interaction.update(payload);
+  return true;
+}
+
 function getDiscordArchiveBrowserPayload(sessionId = "") {
   const ordered = getDiscordArchiveSessionsNewestFirst(state.savedSessions);
   if (!ordered.length) {
@@ -17099,11 +17119,13 @@ function setupDiscordBot() {
     const isChatInputCommand = interaction.isChatInputCommand();
     const isRoleCardBrowserButton = interaction.isButton() &&
       parseDiscordRoleCardBrowserCustomId(interaction.customId) !== null;
+    const isRoleCardBrowserSelect = interaction.isStringSelectMenu() &&
+      parseDiscordRoleCardBrowserSelectCustomId(interaction.customId) !== null;
     const isArchiveBrowserButton = interaction.isButton() &&
       parseDiscordArchiveBrowserCustomId(interaction.customId) !== null;
     const isArchiveReplayButton = interaction.isButton() &&
       parseDiscordArchiveReplayCustomId(interaction.customId) !== null;
-    if (!isChatInputCommand && !isRoleCardBrowserButton && !isArchiveBrowserButton && !isArchiveReplayButton) {
+    if (!isChatInputCommand && !isRoleCardBrowserButton && !isRoleCardBrowserSelect && !isArchiveBrowserButton && !isArchiveReplayButton) {
       return;
     }
     if (!isAllowedDiscordUser(interaction.user?.id, DISCORD_ALLOWED_USER_ID)) {
@@ -17114,6 +17136,10 @@ function setupDiscordBot() {
     try {
       if (isRoleCardBrowserButton) {
         await handleDiscordRoleCardBrowserButton(interaction);
+        return;
+      }
+      if (isRoleCardBrowserSelect) {
+        await handleDiscordRoleCardBrowserSelect(interaction);
         return;
       }
       if (isArchiveBrowserButton) {
