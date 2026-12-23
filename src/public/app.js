@@ -547,6 +547,19 @@ const ENV_FIELD_GROUPS = [
         help: "依供應商與模型能力控制思考；只有支援關閉的模型才可選擇關閉。關閉後會使用溫度，並不附帶使用者自訂補充。"
       },
       {
+        key: "CHAT_API_IMAGE_PROMPT_REASONING_EFFORT",
+        label: "跑圖提示詞思考模式強度",
+        type: "select",
+        options: [
+          ["", "跟隨「思考模式強度」"],
+          ["none", "關閉（使用溫度）"],
+          ["low", "低"],
+          ["high", "高"],
+          ["max", "最大"]
+        ],
+        help: "只套用在「觸發組合」產生跑圖提示詞的呼叫（image_prompt）；留空沿用上方「思考模式強度」。DeepSeek 若在 thinking 階段被內容審查擋下，可設「關閉（使用溫度）」。"
+      },
+      {
         key: "CHAT_API_REQUEST_TIMEOUT_MS",
         label: "API 請求逾時",
         type: "number",
@@ -6080,10 +6093,14 @@ function jumpConversationHistoryEdge() {
 }
 
 function formatAiLogPurpose(purpose) {
-  if (String(purpose || "").startsWith("context_compression")) {
+  const value = String(purpose || "");
+  if (value.includes("image_prompt")) {
+    return "跑圖提示詞";
+  }
+  if (value.startsWith("context_compression")) {
     return "模型內容處理";
   }
-  if (purpose === "chat_expand") {
+  if (value === "chat_expand") {
     return "補寫";
   }
   return "正文輸出";

@@ -4871,13 +4871,125 @@ function getComfyUiUserWorkflowDir() {
   return path.join(DATA_DIR, "comfyui-workflows");
 }
 
+function isComfyUiApiGraph(value = null) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const nodes = Object.values(value);
+  return nodes.length > 0 && nodes.every((node) =>
+    node && typeof node === "object" && !Array.isArray(node)
+    && typeof node.class_type === "string"
+    && node.inputs && typeof node.inputs === "object" && !Array.isArray(node.inputs)
+  );
+}
+
+function deriveComfyUiBareParameters(workflow = {}) {
+  const defs = [];
+  const seen = new Set();
+  const push = (name, label, nodeId, inputKey, type = "string", extra = {}) => {
+    if (seen.has(name)) {
+      return;
+    }
+    const node = workflow?.[nodeId];
+    if (!node || !node.inputs || !Object.prototype.hasOwnProperty.call(node.inputs, inputKey)) {
+      return;
+    }
+    const value = node.inputs[inputKey];
+    if (value === null || typeof value === "object") {
+      return;
+    }
+    if (type === "number" && typeof value !== "number") {
+      return;
+    }
+    if (type === "string" && typeof value !== "string") {
+      return;
+    }
+    seen.add(name);
+    defs.push({
+      id: `auto-${nodeId}-${inputKey}`,
+      name,
+      label,
+      type,
+      nodeId: String(nodeId),
+      inputKey,
+      default: value,
+      ...extra
+    });
+  };
+  const samplerEntry = Object.entries(workflow || {})
+    .find(([, node]) => String(node?.class_type || "").startsWith("KSampler"));
+  if (samplerEntry) {
+    const [samplerId, sampler] = samplerEntry;
+    push("steps", "採樣步數", samplerId, "steps", "number", { numberKind: "int", min: 1, max: 10000 });
+    push("cfg", "CFG", samplerId, "cfg", "number", { numberKind: "float", min: 1, max: 30, step: 0.1 });
+    push("sampler_name", "採樣器", samplerId, "sampler_name");
+    push("seed", "隨機種子", samplerId, "seed", "number", { numberKind: "int", min: 0, max: 18446744073709551615 });
+    const positiveRef = Array.isArray(sampler?.inputs?.positive) ? safeText(sampler.inputs.positive[0]) : "";
+    let positiveId = positiveRef;
+    let positive = positiveRef ? workflow?.[positiveRef] : null;
+    for (let hop = 0; hop < 4 && positive; hop += 1) {
+      const textValue = positive?.inputs?.text;
+      if (!Array.isArray(textValue) || textValue.length !== 2) {
+        break;
+      }
+      const nextId = safeText(textValue[0]);
+      const nextNode = workflow?.[nextId];
+      if (!nextNode) {
+        break;
+      }
+      positiveId = nextId;
+      positive = nextNode;
+    }
+    if (positive?.class_type === "TextCombinerSix") {
+      const textKeys = ["text1", "text2", "text3", "text4", "text5", "text6"];
+      const nonEmptyKeys = textKeys.filter((key) =>
+        typeof positive.inputs?.[key] === "string" && positive.inputs[key].trim()
+        && !Array.isArray(positive.inputs[key])
+      );
+      const promptKey = nonEmptyKeys[0] || "text1";
+      push("prompt", "正向提示詞", positiveId, promptKey);
+      const characterKey = promptKey === "text1" ? "text2" : (nonEmptyKeys[1] || "");
+      if (characterKey) {
+        push("prompt_character", "角色／附加 tags", positiveId, characterKey);
+      }
+    } else if (positive?.inputs && typeof positive.inputs.text === "string") {
+      push("prompt", "正向提示詞", positiveId, "text");
+    }
+    const negativeRef = Array.isArray(sampler?.inputs?.negative) ? safeText(sampler.inputs.negative[0]) : "";
+    const negative = negativeRef ? workflow?.[negativeRef] : null;
+    if (negative?.inputs && Object.prototype.hasOwnProperty.call(negative.inputs, "text")) {
+      push("negative_prompt", "負向提示詞", negativeRef, "text");
+    }
+  }
+  const latentEntry = Object.entries(workflow || {})
+    .find(([, node]) => node?.class_type === "EmptyLatentImage");
+  if (latentEntry) {
+    push("width", "寬度", latentEntry[0], "width", "number", { numberKind: "int", min: 16, max: 16384, step: 8 });
+    push("height", "高度", latentEntry[0], "height", "number", { numberKind: "int", min: 16, max: 16384, step: 8 });
+  }
+  return defs;
+}
+
 function readComfyUiPresetFile(file = "") {
   if (!file || !fs.existsSync(file)) {
     return null;
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    return parsed && parsed.workflow && typeof parsed.workflow === "object" ? parsed : null;
+    if (parsed && parsed.workflow && typeof parsed.workflow === "object") {
+      return parsed;
+    }
+    if (isComfyUiApiGraph(parsed)) {
+      const key = path.basename(file, path.extname(file)).toLowerCase();
+      return {
+        id: `bare-${key}`,
+        name: key,
+        description: "",
+        workflow: parsed,
+        parameters: deriveComfyUiBareParameters(parsed)
+      };
+    }
+    return null;
   } catch (error) {
     console.warn(`ComfyUI 工作流讀取失敗（${file}）：${safeText(error?.message) || error}`);
     return null;
@@ -4910,14 +5022,26 @@ function loadComfyUiWorkflowPreset(name = "") {
   if (!key) {
     return null;
   }
-  if (COMFYUI_WORKFLOW_PRESET_CACHE.has(key)) {
-    return COMFYUI_WORKFLOW_PRESET_CACHE.get(key);
-  }
   const found = resolveComfyUiPresetSource(name);
-  const preset = found
-    ? readComfyUiPresetFile(found.file) || (path.isAbsolute(name) ? readComfyUiPresetFile(name) : null)
-    : (path.isAbsolute(name) ? readComfyUiPresetFile(name) : null);
-  COMFYUI_WORKFLOW_PRESET_CACHE.set(key, preset);
+  const file = found?.file || (path.isAbsolute(name) ? name : "");
+  let mtimeMs = -1;
+  let size = -1;
+  if (file) {
+    try {
+      const stat = fs.statSync(file);
+      mtimeMs = stat.mtimeMs;
+      size = stat.size;
+    } catch {
+      mtimeMs = -1;
+      size = -1;
+    }
+  }
+  const cached = COMFYUI_WORKFLOW_PRESET_CACHE.get(key);
+  if (cached && cached.file === file && cached.mtimeMs === mtimeMs && cached.size === size) {
+    return cached.preset;
+  }
+  const preset = file ? readComfyUiPresetFile(file) : null;
+  COMFYUI_WORKFLOW_PRESET_CACHE.set(key, { file, mtimeMs, size, preset });
   return preset;
 }
 
@@ -4954,6 +5078,25 @@ function extractComfyUiLoraSlots(workflow = {}) {
         lora: safeText(inputs.lora_name),
         strength: Number.isFinite(Number(inputs.strength_model)) ? Number(inputs.strength_model) : 1
       });
+      continue;
+    }
+    if (/^Lora Loader Stack/i.test(type)) {
+      for (const [key, value] of Object.entries(inputs)) {
+        const match = key.match(/^lora_(\d+)$/u);
+        if (!match || typeof value !== "string") {
+          continue;
+        }
+        const strengthKey = `strength_${match[1]}`;
+        const lora = safeText(value);
+        slots.push({
+          nodeId,
+          slot: key,
+          kind: "stack",
+          on: lora !== "" && lora !== "None",
+          lora: lora === "None" ? "" : lora,
+          strength: Number.isFinite(Number(inputs[strengthKey])) ? Number(inputs[strengthKey]) : 1
+        });
+      }
     }
   }
   return slots;
@@ -4975,6 +5118,21 @@ function applyComfyUiLoraSlots(workflow = {}, slots = []) {
         node.inputs.strength_model = Number(item.strength);
         if (node.inputs.strength_clip !== undefined) {
           node.inputs.strength_clip = Number(item.strength);
+        }
+      }
+      continue;
+    }
+    if (item.kind === "stack" || /^lora_\d+$/u.test(slot)) {
+      if (item.on === false) {
+        node.inputs[slot] = "None";
+      } else if (safeText(item.lora)) {
+        node.inputs[slot] = safeText(item.lora);
+      }
+      const match = slot.match(/^lora_(\d+)$/u);
+      if (match && Number.isFinite(Number(item.strength))) {
+        const strengthKey = `strength_${match[1]}`;
+        if (node.inputs[strengthKey] !== undefined) {
+          node.inputs[strengthKey] = Number(item.strength);
         }
       }
       continue;
@@ -9139,34 +9297,48 @@ async function buildModelImageGenerationResult({
   includeLatestAssistant = false,
   initialAiLogCount = null
 }) {
-  const startingAiLogCount = Number.isInteger(initialAiLogCount)
-    ? initialAiLogCount
-    : currentState.aiLogs.length;
-  const promptCompletion = await callChatApiCompletionRaw({
-    messages: buildModelImagePromptApiMessages({
-      currentState,
-      runtimeUserName,
-      profile,
-      includeLatestAssistant
-    }),
-    purpose: getModelTriggerApiPurpose(profile, "image_prompt"),
-    aiLogTargetState: currentState,
-    conversationContextId: contextId
-  });
-  const basePrompt = safeText(promptCompletion.content);
-  if (!basePrompt) {
-    throw new Error("大模型沒有輸出 Base Prompt。");
+  const logSource = Array.isArray(currentState.aiLogs) ? currentState.aiLogs : [];
+  const startingAiLogIds = new Set(
+    (Number.isInteger(initialAiLogCount)
+      ? logSource.slice(0, Math.max(0, initialAiLogCount))
+      : logSource)
+      .map((entry) => safeText(entry?.id))
+      .filter(Boolean)
+  );
+  const collectNewAiLogs = () => (Array.isArray(currentState.aiLogs) ? currentState.aiLogs : [])
+    .filter((entry) => !startingAiLogIds.has(safeText(entry?.id)));
+  try {
+    const promptCompletion = await callChatApiCompletionRaw({
+      messages: buildModelImagePromptApiMessages({
+        currentState,
+        runtimeUserName,
+        profile,
+        includeLatestAssistant
+      }),
+      purpose: getModelTriggerApiPurpose(profile, "image_prompt"),
+      aiLogTargetState: currentState,
+      conversationContextId: contextId
+    });
+    const basePrompt = safeText(promptCompletion.content);
+    if (!basePrompt) {
+      throw new Error("大模型沒有輸出 Base Prompt。");
+    }
+    const settings = {
+      ...normalizeModelImageGenerationSettings(triggerAction),
+      prompt: basePrompt
+    };
+    const generated = await generateNovelAiImages({ settings });
+    return {
+      prompt: basePrompt,
+      generatedImages: generated.images,
+      aiLogs: collectNewAiLogs()
+    };
+  } catch (error) {
+    if (error && typeof error === "object") {
+      error.aiLogs = collectNewAiLogs();
+    }
+    throw error;
   }
-  const settings = {
-    ...normalizeModelImageGenerationSettings(triggerAction),
-    prompt: basePrompt
-  };
-  const generated = await generateNovelAiImages({ settings });
-  return {
-    prompt: basePrompt,
-    generatedImages: generated.images,
-    aiLogs: currentState.aiLogs.slice(startingAiLogCount)
-  };
 }
 
 async function appendModelImageGenerationMessage(result = {}, context = {}) {
@@ -9216,7 +9388,8 @@ async function runModelImageGenerationTask(context = {}) {
       status: "error",
       detail: error?.message || "未知錯誤",
       images: [],
-      generatedImages: []
+      generatedImages: [],
+      aiLogs: Array.isArray(error?.aiLogs) ? error.aiLogs : []
     }, context);
   }
 }
@@ -9239,7 +9412,9 @@ function queueParallelModelImageGeneration(context = {}) {
       detail: error?.message || "未知錯誤",
       images: [],
       generatedImages: [],
-      aiLogs: context.currentState?.aiLogs?.slice(context.initialAiLogCount || 0) || []
+      aiLogs: Array.isArray(error?.aiLogs)
+        ? error.aiLogs
+        : (context.currentState?.aiLogs?.slice(context.initialAiLogCount || 0) || [])
     }, context), contextOptions))
     .catch((error) => {
       console.warn(`並行圖片生成收尾失敗：${safeText(error?.message) || error}`);
@@ -10268,7 +10443,10 @@ function getContextCompressionChatApiKey(
 function getChatApiModel(purpose = "chat") {
   const settings = normalizeConversationSettings(state?.conversationSettings);
   const provider = getChatApiProvider();
-  const configuredModel = envFirstText(
+  const purposeModel = isModelImagePromptPurpose(purpose)
+    ? envFirstText(["CHAT_API_IMAGE_PROMPT_MODEL", "CONVERSATION_API_IMAGE_PROMPT_MODEL"], "")
+    : "";
+  const configuredModel = purposeModel || envFirstText(
     ["CHAT_API_MODEL", "CONVERSATION_API_MODEL", ...getChatApiProviderModelAliases(provider)],
     ""
   );
@@ -10310,7 +10488,7 @@ function getChatApiTemperature(purpose = "chat", temperature = null) {
   return Number.isFinite(envTemperature) ? envTemperature : CHAT_API_TEMPERATURE;
 }
 
-function getChatApiReasoningEffort(envSource = process.env, provider = getChatApiProvider()) {
+function getChatApiReasoningEffort(envSource = process.env, provider = getChatApiProvider(), purpose = "chat") {
   const normalizedProvider = normalizeChatApiProvider(provider);
   const settingKeys = normalizedProvider === "zhipu"
     ? ["CHAT_API_REASONING_EFFORT", "GLM_REASONING_EFFORT", "ZHIPU_REASONING_EFFORT"]
@@ -10322,9 +10500,12 @@ function getChatApiReasoningEffort(envSource = process.env, provider = getChatAp
     ["CHAT_API_MODEL", "CONVERSATION_API_MODEL", ...getChatApiProviderModelAliases(normalizedProvider)],
     DEFAULT_CHAT_API_MODEL
   );
+  const purposeValue = isModelImagePromptPurpose(purpose)
+    ? envObjectFirstText(envSource, ["CHAT_API_IMAGE_PROMPT_REASONING_EFFORT"], "")
+    : "";
   return resolveChatApiReasoningEffort(
     normalizedProvider,
-    envObjectFirstText(envSource, settingKeys),
+    purposeValue || envObjectFirstText(envSource, settingKeys),
     model
   );
 }
@@ -11380,7 +11561,7 @@ async function callChatApiCompletionRaw({
   const requestBody = adaptChatApiRequestBody(buildChatApiRequestBody({
     provider: apiProvider,
     openrouterProvider: envFirstText(["CHAT_API_OPENROUTER_PROVIDER"], ""),
-    reasoningEffort: getChatApiReasoningEffort(),
+    reasoningEffort: getChatApiReasoningEffort(process.env, apiProvider, purpose),
     model,
     temperature: resolvedTemperature,
     maxTokens: resolvedMaxTokens,
@@ -11753,7 +11934,7 @@ async function callChatApiCompletionStreamRaw({
   const requestBody = adaptChatApiRequestBody(buildChatApiRequestBody({
     provider: apiProvider,
     openrouterProvider: envFirstText(["CHAT_API_OPENROUTER_PROVIDER"], ""),
-    reasoningEffort: getChatApiReasoningEffort(),
+    reasoningEffort: getChatApiReasoningEffort(process.env, apiProvider, purpose),
     model,
     temperature: resolvedTemperature,
     maxTokens: resolvedMaxTokens,
